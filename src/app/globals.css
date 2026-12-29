@@ -8,12 +8,16 @@
 @custom-variant wide (@media (width >= 40rem) or ((height < 30rem) and (min-aspect-ratio: 4/3)));
 @custom-variant short (@media (height < 30rem) and (min-aspect-ratio: 4/3));
 
-/* The chat's panel with little height, on a phone held sideways or a small one
-   with its keyboard up: the heading, the label and the box give theirs to the
-   conversation. `cramped` is with hardly any, sideways over the keyboard, where
-   the note goes too. */
-@custom-variant tight (@container (height < max(15rem, 288px)));
+/* The chat's panel with little height for its text, on a phone held sideways, a
+   small one with its keyboard up, or with large text: the heading, the label and
+   the box give theirs to the conversation. `cramped` is with hardly any, sideways
+   over the keyboard, where the note goes too. */
+@custom-variant tight (@container (height < 18rem));
 @custom-variant cramped (@container (height < 15rem));
+
+/* A phone with its text much enlarged: narrower, in rem, than any is at the
+   usual size. There the space beside the words gives way to them. */
+@custom-variant enlarged (@media (width < 18rem));
 
 /* A page of the portal's or the hub's on paper. */
 @custom-variant area-print {
@@ -96,6 +100,9 @@ body {
   font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* A word too long for its line, as one can be with large text, is broken
+     rather than run off the page. */
+  overflow-wrap: break-word;
 }
 
 /* Playfair draws old-style numerals unless asked, which leaves a price or a
@@ -303,6 +310,13 @@ a[aria-current] > .nav-link::after {
     appearance: auto;
     background-image: none;
   }
+}
+
+/* A title's size, named by its pixels at the browser's own text size (title-42).
+   It grows with a visitor's larger one, but on a phone only as far as leaves a
+   long word whole. */
+@utility title-* {
+  font-size: min(calc(--value(integer) * 0.0625rem), max(calc(--value(integer) * 1px), 11.2vw));
 }
 
 /* Where a link leads to on a page, or a script scrolls to: it stops a little

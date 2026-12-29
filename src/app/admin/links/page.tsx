@@ -47,7 +47,7 @@ function ServiceRow({ link, children }: { link: ServiceLink; children?: ReactNod
           {name}
         </a>
       )}
-      <p className="mt-0.5 text-[15px] text-muted">{link.desc}</p>
+      <p className="mt-0.5 text-[0.9375rem] text-muted">{link.desc}</p>
       {children}
     </li>
   );
@@ -86,11 +86,11 @@ export default async function AdminLinksPage() {
             {groups.map((g) => (
               <div key={g.title} className="space-y-1 py-4">
                 <h3 className="font-medium">{g.title}</h3>
-                <p className="text-[15px] text-muted">{g.note}</p>
+                <p className="text-[0.9375rem] text-muted">{g.note}</p>
                 {g.links.map((l, i) => (
                   <CopyField key={`${i}-${l.label}`} label={l.label} value={l.value} href={l.href} />
                 ))}
-                {g.missing.length > 0 && <p className="text-[15px] text-muted">{notSetLine(g.missing)}</p>}
+                {g.missing.length > 0 && <p className="text-[0.9375rem] text-muted">{notSetLine(g.missing)}</p>}
               </div>
             ))}
           </div>
@@ -125,7 +125,7 @@ export default async function AdminLinksPage() {
                         </li>
                       ))}
                     </ul>
-                    <p className="mt-3 text-[15px] text-muted">
+                    <p className="mt-3 text-[0.9375rem] text-muted">
                       Set these in Vercel, then redeploy. docs/configuration.md lists them all.
                     </p>
                   </Panel>
@@ -139,7 +139,7 @@ export default async function AdminLinksPage() {
                       {g.links.map((l) => (
                         <ServiceRow key={l.label} link={l}>
                           {l.settings?.length ? (
-                            <p className="mt-2 text-[15px] wrap-anywhere">
+                            <p className="mt-2 text-[0.9375rem] wrap-anywhere">
                               {l.missing.length ? (
                                 <>
                                   <Badge tone="warn">Not set</Badge>

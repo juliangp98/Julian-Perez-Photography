@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
+import { assessAnother, untilProjectRead } from "./support/after-answer";
 import {
   addMessage,
   newProject,
@@ -16,6 +17,8 @@ import { freshMessageId, seedEmailInquiry } from "./support/inbound";
 import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { mailHash, mailKey } from "../../src/lib/email/inbound";
+import { LEFT_OUT_DETAIL } from "../../src/lib/message-visibility";
+import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Mail to julian@ (/api/email/direct): the Cloudflare Email Worker hands each
 // message over, raw, once it has gone on to Gmail. A client's email is filed
@@ -30,7 +33,7 @@ const JULIAN = "julian@julianperezphotography.com";
 const URL = "/api/email/direct";
 let seq = 0;
 // Every address a test writes from, so its email-born projects are cleared
-// after it (they count toward the day's cap in the shared store).
+// after it (they count toward the day's cap, with every spec's before it).
 const made: string[] = [];
 const stranger = (tag: string) => {
   const address = `e2e-direct-${tag}-${Date.now()}-${++seq}@example.com`;
@@ -48,10 +51,7 @@ const person = (tag: string) => {
 // starting one.
 const ASKING = "Are you available for a family photo session in May? We'd love to see pricing.";
 
-// Hands the email over as the Email Worker does. The day's email-inquiry cap
-// counts every project in the store. An email the cap turned away is handed
-// over again for up to 30 seconds, so only a cap that stays full fails a test
-// here; none expects the cap's answer.
+// Hands the email over as the Email Worker does.
 async function deliver(
   request: APIRequestContext,
   raw: string,
@@ -62,13 +62,7 @@ async function deliver(
   if (o.auth !== null) headers["x-auth-results"] = o.auth ?? cloudflareAuth("example.com");
   headers["x-envelope-to"] = o.envelopeTo ?? JULIAN;
   if (o.truncated) headers["x-mail-truncated"] = "1";
-  const until = Date.now() + 30_000;
-  for (;;) {
-    const res = await request.post(URL, { headers, data: raw });
-    const answer = res.ok() ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
-    if (answer?.reason !== "inquiry-cap" || Date.now() > until) return res;
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
+  return request.post(URL, { headers, data: raw });
 }
 
 const directRows = async (projectId: string) => {
@@ -170,8 +164,8 @@ test("refuses a missing or wrong secret, an empty body and one too large", async
 test.describe("with the test store", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
-  // Email-born projects count toward the day's cap in the shared store: this
-  // run's own are cleared, never another's.
+  // Email-born projects count toward the day's cap, so each test's own are
+  // cleared after it.
   test.afterEach(async () => {
     const mine = made.splice(0);
     if (mine.length) await testStore()!.from("client_records").delete().eq("source", "email").in("email", mine);
@@ -869,6 +863,7 @@ test.describe("with the test store", () => {
   test("a stranger's photography question starts a new inquiry with the email on its thread, assessed after the answer; again, it's one project", async ({
     request,
     fakes,
+    adminRequest,
     adminPage,
   }) => {
     const sentBefore = (await fakes.calls("resend")).length + (await fakes.calls("twilio")).length;
@@ -949,9 +944,10 @@ test.describe("with the test store", () => {
     await expect
       .poll(async () => (await projectsFor(raceEmail))[0]?.ai_results?.triage?.result?.summary, { timeout: 15_000 })
       .toBe("A June wedding in Leesburg.");
-    // Assessed once: only the delivery that wrote the row asks the model.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    expect((await fakes.calls("ai")).length).toBe(raceAsked + 1);
+    // Assessed once: only the delivery that wrote the row asks the model. A
+    // second question would have been asked beside the one just saved.
+    const after = await assessAnother(adminRequest);
+    expect((await fakes.calls("ai")).length).toBe(raceAsked + 1 + after);
   });
 
   test("an emailed inquiry's row keeps its cleaned HTML and its files; one over 4 MB keeps its text and says so; one whose body never came starts nothing", async ({
@@ -1012,6 +1008,7 @@ test.describe("with the test store", () => {
   test("a project its email made with no row yet gets the row from the same email, assessed unless it was already", async ({
     request,
     fakes,
+    adminRequest,
   }) => {
     // A project as create_email_inquiry makes one from an email, with no row.
     const madeFrom = async (email: string, messageId: string) => {
@@ -1054,11 +1051,13 @@ test.describe("with the test store", () => {
     await patchProject(other, { ai_results: { triage: own } });
     const asked = (await fakes.calls("ai")).length;
     const again = rawEmail({ from: assessed, to: JULIAN, subject: "Family photos", text: ASKING, messageId: assessedId });
-    expect((await (await deliver(request, again)).json()).reason).toBe("duplicate");
-    expect(await filedRows(other)).toHaveLength(1);
     // The check that skips the assessment runs after the answer.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    expect((await fakes.calls("ai")).length).toBe(asked);
+    await untilProjectRead(other, async () => {
+      expect((await (await deliver(request, again)).json()).reason).toBe("duplicate");
+    });
+    expect(await filedRows(other)).toHaveLength(1);
+    const after = await assessAnother(adminRequest);
+    expect((await fakes.calls("ai")).length).toBe(asked + after);
     expect((await projectsFor(assessed))[0]?.ai_results?.triage?.result?.summary).toBe("Assessed when it came in.");
   });
 
@@ -1378,6 +1377,36 @@ test.describe("with the test store", () => {
       const second = await (await deliver(request, rawEmail({ from: partner, to: JULIAN, text: "About the wedding day." }))).json();
       expect(second).toMatchObject({ filed: true, reason: "filed", projectId: couple.id });
       expect((await directRows(own.id)).map((r) => r.body_text)).toEqual(["About my headshots."]);
+    });
+
+    test("the partner of a surprise, writing to julian@, is filed for him alone, and nothing goes out", async ({
+      request,
+      adminRequest,
+      portalPage,
+      fakes,
+    }) => {
+      const partner = person("partner surprise");
+      const p = await newProject(adminRequest, "Direct surprise", {
+        serviceType: "engagements-couples",
+        partner: { email: partner, name: "Sam Lane" },
+      });
+      await patchProject(p.id, {
+        package: "Surprise Proposal",
+        event_date: shiftDay(studioToday(), { days: 60 }),
+      });
+      const before = (await fakes.calls("resend")).length;
+      const text = "What are we doing on Saturday?";
+      const res = await deliver(request, rawEmail({ from: partner, to: JULIAN, subject: "Saturday", text }));
+      expect(await res.json()).toMatchObject({ ok: true, filed: true, reason: "filed", projectId: p.id });
+      const [row] = await directRows(p.id);
+      expect(row).toMatchObject({ status: "unverified", status_detail: LEFT_OUT_DETAIL, body_text: text });
+      expect((await fakes.calls("resend")).length).toBe(before);
+
+      // The client, signed in, sees nothing of it.
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(portal.getByRole("region", { name: "Your next step" })).toBeVisible();
+      expect(await portal.content()).not.toContain(text);
     });
 
     // The portal invite's answer can quote its sign-in link with nothing

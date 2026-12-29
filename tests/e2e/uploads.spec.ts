@@ -1,10 +1,13 @@
 import { BlobAccessError, BlobContentTypeNotAllowedError } from "@vercel/blob";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, FAKE_PROVIDERS_URL, hasTestStore } from "./support/fixtures";
+import { refusing } from "./support/asked";
 import { BLOB_STORE_HOST, BLOB_TOKEN, getPayloadFromClientToken } from "./support/blob";
+import { reportsOf } from "./support/page-reports";
 import { shareRow } from "./support/portal";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
+import { refuseFiles } from "./public/support/viewer";
 import { ADMIN_SESSION_COOKIE, SESSION_COOKIE } from "../../src/lib/auth";
 import {
   PROJECT_FILE_PREFIXES,
@@ -207,6 +210,23 @@ test("upload: a project's client and partner get a token for it, and nobody else
   expectPlainToken(await tokenOf(await sam.ask(path)), path);
   await patchProject(p.id, { partner_email: null });
   await expectNotFound(await sam.ask(path), "a partner since removed");
+});
+
+test("upload: no token while the store can't say whose project it is", async ({ adminRequest, portalPage, baseURL }) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "Upload store down");
+  const client = await portalPage(p.email);
+  const ask = () =>
+    askForToken(client.request, projectUploadPath(p.id, "floor-plan.pdf"), { origin: siteOrigin(baseURL) });
+
+  let res!: Awaited<ReturnType<typeof ask>>;
+  const refusedOne = await refusing("GET client_records", 1, async () => {
+    res = await ask();
+  });
+  expect(refusedOne).toBe(true);
+  expect(res.status()).toBe(500);
+  expect(await res.json()).toEqual({ error: "Couldn't start the upload. Try again." });
+  expect((await ask()).status()).toBe(200);
 });
 
 test("upload: the owner, signed in to the portal too as someone's client, still gets a token for any project", async ({
@@ -589,6 +609,115 @@ test("upload: the admin says the same when the session has ended, and names a pr
   await expect(links.getByRole("status")).toHaveCount(0);
   expect((await fakes.blobs()).map((b) => b.pathname)).toEqual([
     expect.stringMatching(new RegExp(`^portal/${p.id}/floor-plan-[A-Za-z0-9]{30}\\.pdf$`)),
+  ]);
+});
+
+test("upload: a file that didn't go up is kept, and Try again beside the line sends it, in the portal and on the Links tab", async ({
+  adminRequest,
+  // Signed in both ways: the two fixtures share one page.
+  adminPage: page,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  test.slow();
+  const p = await newProject(adminRequest, "Upload again");
+  await portalPage(p.email);
+  const uploads = await answerBlobUploads(page);
+  const file = { name: "floor-plan.pdf", type: "application/pdf" };
+
+  for (const { path, box, name, done, choose } of [
+    {
+      path: `/portal/projects/${p.id}`,
+      box: shareRow(page),
+      name: "Upload a document",
+      done: "Uploaded!",
+      choose: async (box: Locator) => void (await box.getByLabel("What is it?").selectOption("timeline")),
+    },
+    { path: `/admin/projects/${p.id}?tab=links`, box: page.locator("#links"), name: "Upload a file instead", done: "Uploaded.", choose: async () => {} },
+  ]) {
+    uploads.length = 0;
+    await page.goto(path);
+    await page.route(`**${UPLOAD_ROUTE}`, (route) => route.fulfill({ status: 500, json: {} }));
+    await choose(box);
+    const again = box.getByRole("button", { name: "Try again", exact: true });
+    await expect(again).toHaveCount(0);
+    await pickRefused(box, file, NOT_UPLOADED);
+    // It fails once more, and is offered once more, to a keyboard too.
+    await again.press("Enter");
+    await expect(again).toBeFocused();
+    await expect(box.getByRole("alert")).toHaveText(NOT_UPLOADED);
+    // One refused for what it is can't be sent again.
+    await pickRefused(box, { name: "timeline.docx", type: WORD_FILE }, WRONG_TYPE);
+    await expect(again).toHaveCount(0);
+
+    // The files of the uploader itself can't be had, which Sentry hears of. It
+    // comes with the first upload, so the page is opened afresh.
+    await page.unroute(`**${UPLOAD_ROUTE}`);
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await choose(box);
+    const reports = await reportsOf(page);
+    const allow = await refuseFiles(page);
+    await pick(box.locator('input[type="file"]'), file);
+    await expect(box.getByRole("alert")).toHaveText(NOT_UPLOADED);
+    expect(await reports()).toEqual([{ level: "warning", tags: { boundary: "uploader" } }]);
+    await allow();
+    await again.click();
+    await expect(box.getByRole("status").filter({ hasText: done })).toBeVisible();
+    await expect(again).toHaveCount(0);
+    await expect(box.getByRole("button", { name, exact: true })).toBeFocused();
+    expect(uploads.map((u) => u.pathname), path).toEqual([`portal/${p.id}/floor-plan.pdf`]);
+    expect(await reports()).toHaveLength(1);
+  }
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string; type: string }[] };
+  expect(documents.map((d) => d.label)).toEqual(["floor-plan.pdf", "floor-plan.pdf"]);
+});
+
+test("upload: the kind can be put right after an upload fails, and Try again sends the same file under the new one, in the portal and on the Links tab", async ({
+  adminRequest,
+  // Signed in both ways: the two fixtures share one page.
+  adminPage: page,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  test.slow();
+  const p = await newProject(adminRequest, "Upload other kind");
+  await portalPage(p.email);
+  const uploads = await answerBlobUploads(page);
+  const file = { name: "floor-plan.pdf", type: "application/pdf" };
+
+  for (const { path, box, label, first, done } of [
+    { path: `/portal/projects/${p.id}`, box: shareRow(page), label: "What is it?", first: "timeline", done: "Uploaded!" },
+    { path: `/admin/projects/${p.id}?tab=links`, box: page.locator("#links"), label: "Kind", first: "contract", done: "Uploaded." },
+  ]) {
+    uploads.length = 0;
+    await page.goto(path);
+    await page.route(`**${UPLOAD_ROUTE}`, (route) => route.fulfill({ status: 500, json: {} }));
+    const kind = box.getByLabel(label, { exact: true });
+    const alert = box.getByRole("alert");
+    const again = box.getByRole("button", { name: "Try again", exact: true });
+    await kind.selectOption(first);
+    await pickRefused(box, file, NOT_UPLOADED);
+    if (label === "Kind") {
+      // A film takes no file, so the line and its button wait for another kind.
+      await kind.selectOption({ label: "Full film" });
+      await expect(box.getByRole("button", { name: "Upload a file instead" })).toHaveCount(0);
+      await expect(again).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+    }
+    await kind.selectOption("map");
+    await expect(alert).toHaveText(NOT_UPLOADED);
+    await expect(again).toBeVisible();
+    await page.unroute(`**${UPLOAD_ROUTE}`);
+    await again.click();
+    await expect(box.getByRole("status").filter({ hasText: done })).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    expect(uploads.map((u) => u.pathname), path).toEqual([`portal/${p.id}/floor-plan.pdf`]);
+  }
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string; type: string }[] };
+  expect(documents.map((d) => [d.label, d.type])).toEqual([
+    ["floor-plan.pdf", "map"],
+    ["floor-plan.pdf", "map"],
   ]);
 });
 

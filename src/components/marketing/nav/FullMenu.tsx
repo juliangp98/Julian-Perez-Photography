@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { opensBeside } from "@/components/ui/opens-beside";
+import { siteNameLook } from "@/components/ui/tab-look";
 import { useStepShuts } from "@/components/ui/use-back-shuts";
 import { whereIn, type MenuPlace } from "./menu-data";
 
@@ -87,8 +88,8 @@ export default function FullMenu({
       className="fade-in fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none flex-col overflow-y-auto overscroll-contain scroll-pt-[calc(var(--menu)+0.5rem)] bg-background text-foreground open:flex"
     >
       <div className="sticky top-0 shrink-0 border-b border-border bg-background">
-        <div className="mx-auto flex min-h-[calc(var(--menu)-1px)] max-w-7xl items-center justify-between gap-1 px-6">
-          <Link href={home} onClick={follow} className="font-serif text-xl tracking-tight min-[20rem]:truncate">
+        <div className="mx-auto flex min-h-[calc(var(--menu)-1px)] max-w-7xl items-center justify-between gap-1 px-6 enlarged:px-3">
+          <Link href={home} onClick={follow} className={siteNameLook}>
             {siteName}
           </Link>
           <button
@@ -101,7 +102,7 @@ export default function FullMenu({
           </button>
         </div>
       </div>
-      <nav aria-label="Main" className="mx-auto w-full max-w-7xl px-6 pt-4 pb-8">
+      <nav aria-label="Main" className="mx-auto w-full max-w-7xl px-6 enlarged:px-3 pt-4 pb-8">
         {places.map((place) => (
           <Link
             key={place.href}
@@ -111,8 +112,8 @@ export default function FullMenu({
             onClick={follow}
             className="flex min-h-17 flex-wrap items-center justify-between gap-x-4 border-b border-border py-3 aria-[current]:text-accent-text"
           >
-            <span className="nav-link font-serif text-[26px] leading-tight">{place.label}</span>
-            {place.note && <span className="text-[15px] text-muted">{place.note}</span>}
+            <span className="nav-link font-serif text-[1.625rem] leading-tight">{place.label}</span>
+            {place.note && <span className="text-[0.9375rem] text-muted">{place.note}</span>}
           </Link>
         ))}
       </nav>

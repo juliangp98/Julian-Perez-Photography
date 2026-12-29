@@ -47,7 +47,10 @@
 //     no Reply-To, naming any files rather than carrying them.
 // Every row is keyed by the message's Message-ID (mailKey), so a webhook
 // retry, a replay or a second Resend copy is handled once. log+ files what
-// Julian forwards there, one row per forwarded block. Mail to julian@ itself
+// Julian forwards there, one row per forwarded block the project hasn't got.
+// Mail of his to several projects' addresses is dealt with on each of them,
+// where the others' count as someone not on the project, so an answer that
+// names two is filed on both and relayed by neither. Mail to julian@ itself
 // is filed by the Email Worker's path (src/lib/email/direct.ts); a log+ copy
 // of a client's reply-all is left to it.
 //
@@ -56,7 +59,11 @@
 // than relayed (on reply+, or written to log+), its row takes the key the
 // Gmail email's gmail row is kept under (gmailKey, from Gmail's id) in place
 // of its mail key, so the two meet whichever comes first: a gmail row there
-// already becomes the filed one, and later copies are never added to it.
+// already becomes the filed one, and later copies are never added to it. A
+// Gmail email to several projects' addresses has that one row on the first and
+// one under its own key on each of the others (fileOwnerMail). An answer that
+// is relayed leaves out whoever the gmail row says had their own copy, as a
+// Bcc is (hadFromGmail).
 // Every row about received mail keeps its cleaned HTML (cleanMailHtml), and
 // so does the relay of Julian's answer, a released one included; the relay
 // itself is drawn from his text, its links named from that HTML
@@ -87,16 +94,18 @@ import { siteLinkWords, studioLinks, type StudioLink } from "@/lib/project-links
 import { bookingPair, samePair } from "@/lib/bookings";
 import { bookingOf, getBooking, mailPeople, mailPeopleOf, surpriseOn } from "@/lib/bookings-store";
 import { readThreadRows } from "@/lib/booking-thread";
-import { PARTNER_LEFT_OUT, personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
+import { isCouple, PARTNER_LEFT_OUT, personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
   addressesIn,
   canRelease,
+  CLIENT_VISIBLE,
   LEFT_OUT_DETAIL,
   quoteFreeHtml,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
   releaseTarget,
   STRANGER_DETAIL,
+  WENT_OUT,
 } from "@/lib/message-visibility";
 import { parseRich, textNodes } from "@/lib/rich-text";
 import { sampleGalleryFor } from "@/lib/services-data";
@@ -106,8 +115,10 @@ import {
   findMessageByKey,
   findProjectByMessageIds,
   findProjectByReplyToken,
+  findSendByKey,
   getMessage,
   getThreadProject,
+  listMessagesOf,
   listMissingOwnerIds,
   listUnsettledSends,
   noteDelivery,
@@ -140,6 +151,7 @@ import {
 import { listOf } from "../field-format";
 import { paperLinks } from "./money-tokens";
 import { sessionLine, withoutSessionKeys } from "./booking-mail";
+import { forwardedAlready, forwardShows } from "./forwarded";
 import { fileGmailSend } from "./gmail-filing";
 import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
 import { cleanMailHtml } from "./mail-html";
@@ -770,24 +782,53 @@ type ReceivedMail = {
   sentAt: string;
 };
 
-// The thread address a received email reached, and whether it was hidden.
-// To and Cc are searched first, then Bcc and the envelope (received_for). A
-// project's reply address wins over its filing address in the same fields,
-// so one message to both (or two Resend copies of it) takes the reply path.
-function threadAddressOf(data: ReceivedData) {
-  const pick = (list: string[]) =>
-    findThreadAddress(list.filter((r) => addressOf(r).startsWith("reply+"))) ?? findThreadAddress(list);
-  const shown = pick([...(data.to ?? []), ...(data.cc ?? [])]);
-  if (shown) return { address: shown, hidden: false };
-  const only = pick([...(data.bcc ?? []), ...(data.received_for ?? [])]);
-  return only ? { address: only, hidden: true } : null;
+// The thread addresses a received email reached, one per project, and whether
+// each was hidden. To and Cc are searched first, then Bcc and the envelope
+// (received_for). A project's reply address wins over its filing address in
+// the same fields, so one message to both (or two Resend copies of it) takes
+// the reply path.
+type Reached = { address: NonNullable<ReturnType<typeof findThreadAddress>>; hidden: boolean };
+function threadAddressesOf(data: ReceivedData): Reached[] {
+  const found = new Map<string, Reached>();
+  const look = (list: string[], hidden: boolean) => {
+    const reply = list.filter((r) => addressOf(r).startsWith("reply+"));
+    for (const r of [...reply, ...list]) {
+      const address = findThreadAddress([r]);
+      if (address && !found.has(address.token)) found.set(address.token, { address, hidden });
+    }
+  };
+  look([...(data.to ?? []), ...(data.cc ?? [])], false);
+  look([...(data.bcc ?? []), ...(data.received_for ?? [])], true);
+  return [...found.values()];
 }
 
+// Mail on the inbound domain that names no thread address is let go: nothing
+// to file, and nothing to Sentry (Resend takes mail for any address there).
+// Julian's is dealt with on every project it reached, and anyone else's on the
+// first alone, whose person they are.
 async function handleReceived(data: ReceivedData, origin: string) {
-  const found = threadAddressOf(data);
-  // Mail on the inbound domain that names no thread address: nothing to file,
-  // and nothing to Sentry (Resend takes mail for any address there).
-  if (!found) return;
+  const reached = threadAddressesOf(data);
+  if (!reached.length) return;
+  const settings = await getSiteSettings();
+  const isOwner = ownerAddresses(settings).includes(addressOf(data.from));
+  let read: Promise<ReceivedFull> | undefined;
+  const email = () => (read ??= fetchReceived(data.email_id));
+  for (const found of isOwner ? reached : reached.slice(0, 1)) {
+    await receivedOn(found, data, { email, settings, isOwner, origin });
+  }
+}
+
+// A received email on one project it reached.
+async function receivedOn(
+  found: Reached,
+  data: ReceivedData,
+  {
+    email,
+    settings,
+    isOwner,
+    origin,
+  }: { email: () => Promise<ReceivedFull>; settings: OwnerSettings; isOwner: boolean; origin: string },
+) {
   const project = await findProjectByReplyToken(found.address.token);
   if (!project) {
     Sentry.captureMessage("Mail reached a thread address that names no project", {
@@ -797,11 +838,9 @@ async function handleReceived(data: ReceivedData, origin: string) {
     return;
   }
 
-  const full = await fetchReceived(data.email_id);
-  const settings = await getSiteSettings();
+  const full = await email();
   const from = addressOf(data.from);
   const line = header(full.headers, "from") || data.from;
-  const isOwner = ownerAddresses(settings).includes(from);
   const hash = mailHash(full.message_id);
   const key = hash ? mailKey(project.id, hash) : `reply-${data.email_id}`;
   // A quoted sign-in link (the partner's invite) never keeps a working token
@@ -1038,7 +1077,10 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 //      answer inside or below the quote, or only a pasted image), nothing is
 //      recorded and he is told it wasn't sent;
 //   3. it reached the client and the partner: filed, and nobody on the Cc
-//      list gets a copy addressed only to them;
+//      list gets a copy addressed only to them. One of them in Bcc counts as
+//      reached once his gmail row says their copy went (hadFromGmail); with
+//      both there and neither named, that row is the record and nothing more
+//      is written;
 //   4. otherwise it is relayed to the people it didn't reach (the client and
 //      the partner in To, the Cc list in Cc), once the relay checks pass,
 //      unless it answers the alert of a message that has moved to another
@@ -1077,8 +1119,17 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   // a surprise) and those of them it missed.
   const reach = await mailPeople(project, "email/webhook");
   const couple = threadRecipients(reach).to;
-  const missed = couple.filter((a) => !named.includes(a));
   const doubt = ownerDoubt(mail);
+  const toRelay = !mail.hidden && !others.length && couple.some((a) => !named.includes(a));
+  const copies = toRelay && !doubt ? await hadFromGmail(mail.gmailId) : undefined;
+  let had = (copies?.to ?? []).filter((a) => !named.includes(a) && (isCouple(a, people) || personFor(a, people) === "cc"));
+  if (had.length && couple.every((a) => had.includes(a))) {
+    // Both in Bcc: his gmail row says who it reached, which the received email
+    // can't. On another project's thread it doesn't show here, so it's relayed.
+    if (copies?.projectId === project.id) return;
+    had = [];
+  }
+  const missed = couple.filter((a) => !named.includes(a) && !had.includes(a));
   // A new row for a reply he isn't believed to have sent is counted.
   const counted = (recorded: boolean) => {
     if (recorded && doubt) reportHeld("owner", mail);
@@ -1103,8 +1154,14 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   // Filed (1-3). The row keeps the To and Cc it went to.
   if (mail.hidden || others.length || !missed.length) {
     if (!mail.hidden && others.length && missed.length) {
-      const list = listOf(others);
-      reasons.others = `${body ? "It was filed, not sent" : "It wasn't sent"}: it also went to ${list}, ${ALERT_FRAGMENTS.othersNotOnProject} ${peopleNames(people, missed)} ${ALERT_FRAGMENTS.writeToCouple} ${peopleNames(people, couple)}. To copy ${list} ${ALERT_FRAGMENTS.copyFromNowOn}.`;
+      // Another project's thread address is nobody to add to the Cc list.
+      const outsiders = others.filter((a) => !findThreadAddress([a]));
+      const list = listOf(outsiders);
+      const went = listOf([...(outsiders.length < others.length ? ["another project's thread"] : []), ...outsiders]);
+      reasons.others = [
+        `${body ? "It was filed, not sent" : "It wasn't sent"}: it also went to ${went}, ${outsiders.length ? ALERT_FRAGMENTS.othersNotOnProject : "so"} ${peopleNames(people, missed)} ${ALERT_FRAGMENTS.writeToCouple} ${peopleNames(people, couple)}.`,
+        ...(outsiders.length ? [`To copy ${list} ${ALERT_FRAGMENTS.copyFromNowOn}.`] : []),
+      ].join(" ");
     }
     // Nothing above the quote and no files: nothing to file, but the notice
     // still says what didn't go and when the alert's text went straight to
@@ -1129,7 +1186,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   // under the received email's id, with the relay's To and Cc. A held row
   // says when an image in the body was left out, and Release carries that on
   // to the row that goes.
-  const target = threadRecipients(reach, { reached });
+  const target = threadRecipients(reach, { reached: [...reached, ...had] });
   const relayRow = {
     ...row,
     kind: "relay" as const,
@@ -1202,7 +1259,8 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     files = load;
   }
   // The relay row says who had it from his Gmail already.
-  const hadIt = reached.length ? `${reachedNames(reached, people)} had it from your Gmail.` : "";
+  const direct = [...reached, ...had];
+  const hadIt = direct.length ? `${reachedNames(direct, people)} had it from your Gmail.` : "";
   const note = [mail.skippedImage ? ALERT_FRAGMENTS.imageSkipped : "", hadIt].filter(Boolean).join(" ");
   try {
     await relayToClient(project, {
@@ -1235,6 +1293,19 @@ function ownHrefs(html: string | undefined): string[] {
   return nodes ? linksOf(nodes).map((link) => link.href) : [];
 }
 
+// Who a Gmail email of Julian's reached by copies of its own, and the project
+// its gmail row is on: the recipients Gmail filing recorded for that very
+// email, by its Gmail id. Nothing when no such row is there yet, or when it
+// says anything went wrong with a copy, so whoever may have missed it is still
+// sent the relay: a second copy is better than none.
+async function hadFromGmail(gmailId: string | undefined): Promise<{ projectId: string; to: string[] } | undefined> {
+  const key = gmailId ? gmailKey(gmailId) : undefined;
+  const holder = key ? await findSendByKey(key) : null;
+  const row = holder ? await getMessage(holder.id) : null;
+  if (!row || row.kind !== "gmail" || row.statusDetail || !WENT_OUT.includes(row.status)) return undefined;
+  return { projectId: row.projectId, to: addressesIn(row.toAddr) };
+}
+
 // Files a message of Julian's that the thread keeps rather than relays. One
 // he sent from Gmail through Resend (Gmail's id in its headers) and that is
 // believed to be his takes the key its Gmail email's row is kept under
@@ -1242,15 +1313,45 @@ function ownHrefs(html: string | undefined): string[] {
 // the copy columns exist: a gmail row there already (its copies that went
 // straight to people, filed first) becomes this row (fileOverGmail), and
 // later copies find the key taken. Mail that isn't believed keeps its mail
-// key, so it never takes a gmail row's place. Answers the row's id when it is
-// new or turned, null when the message was filed already.
+// key, so it never takes a gmail row's place.
+//
+// The key is one row's across every project, so when it's held on another
+// project's thread, which the email was addressed to as well, this project
+// gets a row of its own, keyed by the project and Gmail's id. It leaves out
+// the owner id, so an answer to that email still files where the first row is.
+// A row this same delivery filed, moved to another project since, is left
+// where it is.
+//
+// Answers the row's id when it is new or turned, null when the message was
+// filed already.
 async function fileOwnerMail(row: NewMessage, mail: ReceivedMail, believed: boolean): Promise<string | null> {
   const gmailId = believed && copyColumnsPresent() ? mail.gmailId : undefined;
   const key = gmailId ? gmailKey(gmailId) : undefined;
   if (!gmailId || !key) return recordMessage(row);
   const filed: NewMessage = { ...row, idempotencyKey: key, ownerMessageId: bracketIds([gmailId]) };
-  return (await recordMessage(filed)) ?? (await fileOverGmail(key, filed));
+  const id = (await recordMessage(filed)) ?? (await fileOverGmail(key, filed));
+  if (id) return id;
+  const holder = await findSendByKey(key);
+  const other = holder && holder.projectId !== row.projectId ? await getMessage(holder.id) : null;
+  const ownKey = ownGmailKey(row.projectId, gmailId);
+  if (!other || !ownKey || sameDelivery(other, mail)) return null;
+  return recordMessage({ ...row, idempotencyKey: ownKey });
 }
+
+// The key of a Gmail email's row on a second project it was addressed to: the
+// project's mail key for Gmail's own id.
+function ownGmailKey(projectId: string, gmailId: string | undefined): string | undefined {
+  const hash = mailHash(gmailId);
+  return hash ? mailKey(projectId, hash) : undefined;
+}
+
+// Whether a filed row came from this very delivery. Each copy of a Gmail email
+// has a Message-ID of its own; a row from log+ keeps none, and is told by when
+// it arrived.
+const sameDelivery = (row: Pick<ClientMessage, "messageId" | "sentAt">, mail: ReceivedMail) =>
+  row.messageId
+    ? cleanMessageId(row.messageId) === cleanMessageId(mail.messageId)
+    : Date.parse(row.sentAt) === Date.parse(mail.sentAt);
 
 // The project the message an answer names (its In-Reply-To: an alert's
 // Message-ID, which the row it was about keeps) is on now, when that isn't
@@ -1258,7 +1359,9 @@ async function fileOwnerMail(row: NewMessage, mail: ReceivedMail, believed: bool
 // moved row (findProjectByMessageIds reads where it is now, its In-Reply-To
 // first). A row moved to another session of the project's booking with the
 // same pair of addresses counts as not moved: the couple it was for is the
-// one the answer reaches (sameCouple). `route` tags the booking's read.
+// one the answer reaches (sameCouple). Nor has an email of his that this
+// project has its own row for, beside another project's (fileOwnerMail).
+// `route` tags the booking's read.
 async function movedTo(
   project: Pick<ThreadProject, "id" | "bundleId" | "email" | "partnerEmail">,
   inReplyTo: string | undefined,
@@ -1266,6 +1369,8 @@ async function movedTo(
 ): Promise<ThreadProject | undefined> {
   const ids = messageIds(inReplyTo);
   if (!ids.length) return undefined;
+  const own = ownGmailKey(project.id, ids[0]);
+  if (own && (await findMessageByKey(project.id, own))) return undefined;
   const found = await findProjectByMessageIds(ids, { first: inReplyTo });
   if (!found || found.id === project.id) return undefined;
   return (await sameCouple(project, found, route)) ? undefined : found;
@@ -1445,12 +1550,18 @@ async function theirReply(
 // Julian forwarded mail from Gmail to log+<token>@, or wrote to it directly:
 // each forwarded message is filed on the thread with its own sender, To, Cc
 // and date (log+ believes each block, since Julian chooses what he forwards
-// there), one row per block; mail written to it directly is one row with its
-// To and Cc beside the site's own addresses and its cleaned HTML, under its
-// Gmail email's key when it carries Gmail's id (fileOwnerMail), so the
-// copies of it that went straight to people meet it there. Nothing is sent,
-// and no row keeps a Message-ID (a block's would be the forward's). Mail
-// there that isn't verifiably Julian's is kept whole, for him only.
+// there), one row per block, but for a block the project has a row for already
+// (forwardedAlready). A row that's held or never went isn't one: forwarding
+// vouches for it. One that is his gmail row, which only he sees, becomes the
+// filed one when it's the block's own email beyond doubt and went to those of
+// the couple the block names (forwardShows), so the couple sees it as they do
+// any mail he files (fileOverGmail); any other stays his alone. Mail written to
+// it directly is one row with its To and Cc beside the site's own addresses and
+// its cleaned HTML, under its Gmail email's key when it carries Gmail's id
+// (fileOwnerMail), so the copies of it that went straight to people meet it
+// there. Nothing is sent, and no row keeps a Message-ID (a block's would be the
+// forward's). Mail there that isn't verifiably Julian's is kept whole, for him
+// only.
 async function fileFromGmail(
   project: ThreadProject,
   mail: ReceivedMail,
@@ -1499,9 +1610,12 @@ async function fileFromGmail(
     );
     return;
   }
+  const rows = (await listMessagesOf([project.id])).filter((m) => CLIENT_VISIBLE.includes(m.status));
+  const people = threadPeople(project);
+  const there = forwardedAlready(forwarded, rows, people);
   for (const [i, m] of forwarded.entries()) {
     const fromOwner = owners.includes(addressOf(m.from));
-    await recordMessage({
+    const filed: NewMessage = {
       projectId: project.id,
       direction: fromOwner ? "out" : "in",
       kind: "imported",
@@ -1513,8 +1627,28 @@ async function fileFromGmail(
       idempotencyKey: `${mail.key}-${i}`,
       status: fromOwner ? "sent" : "received",
       sentAt: m.date,
-    });
+    };
+    const at = there.get(i);
+    if (at === undefined) await recordMessage(filed);
+    else if (forwardShows(rows[at], m, people)) await showGmailRow(rows[at], filed);
   }
+}
+
+// Turns his gmail row into the one a forward of the same email files, with the
+// To and Cc the forward names, never the recipients the row gathered (a Bcc
+// among them). What the row knows better stays: when it went and how it fared,
+// its whole text and its HTML.
+async function showGmailRow(row: ClientMessage, filed: NewMessage): Promise<void> {
+  if (!row.idempotencyKey) return;
+  const { bodyHtml } = (await getMessage(row.id, { html: true })) ?? {};
+  await fileOverGmail(row.idempotencyKey, {
+    ...filed,
+    bodyText: row.bodyText,
+    bodyHtml: bodyHtml || undefined,
+    status: row.status,
+    statusDetail: row.statusDetail,
+    sentAt: row.sentAt,
+  });
 }
 
 // ── Relays ──

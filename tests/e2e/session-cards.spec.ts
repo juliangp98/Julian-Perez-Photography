@@ -150,10 +150,11 @@ test("a gallery of films shows the still of the first that has one, in the order
   expect(workPhoto(gallery({ videos: [still, { ...later, featured: true }] }))?.src).toBe("/photos/later.jpg");
   // A file or a link has no picture of its own, so the next film's is used.
   expect(workPhoto(gallery({ videos: [film("bare", { featured: true }), later] }))?.src).toBe("/photos/later.jpg");
-  // YouTube brings its own, with no blur.
+  // YouTube brings its own, with no blur, and a smaller one behind it.
   expect(workPhoto(gallery({ videos: [film("yt", youtube("dQw4w9WgXcQ"))] }))).toEqual({
     src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
     blurDataURL: undefined,
+    smaller: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
   });
 });
 

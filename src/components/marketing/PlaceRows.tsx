@@ -15,7 +15,7 @@ export type ClosingPlace = {
 };
 
 const ROW =
-  "group flex min-h-19 items-center justify-between gap-5 py-3.5 not-first:border-t not-first:border-border";
+  "group flex min-h-19 items-center justify-between gap-5 enlarged:gap-2 py-3.5 not-first:border-t not-first:border-border";
 
 export default function PlaceRows({
   places,
@@ -33,8 +33,8 @@ export default function PlaceRows({
         const words = (
           <>
             <span className="min-w-0">
-              <span className="block text-[17px] font-medium">{title}</span>{" "}
-              <span className="mt-0.5 block text-[15px] text-muted">{line}</span>
+              <span className="block text-[1.0625rem] font-medium">{title}</span>{" "}
+              <span className="mt-0.5 block text-[0.9375rem] text-muted">{line}</span>
             </span>
             <span
               aria-hidden

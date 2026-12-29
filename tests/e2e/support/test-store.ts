@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SETTINGS_PREFIX } from "./settings-prefix";
 import { STORE_KEY, STORE_URL } from "./own-store";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
 import { shiftDay, studioToday } from "../../../src/lib/field-format";
@@ -100,10 +99,21 @@ export async function seedPeople(id: string, people: PeopleSeed): Promise<Seeded
   return { ...(partner ? { partner } : {}), cc: cc ?? [] };
 }
 
-// A day no other project is likely to be on, more than a year out: the store
-// is shared with specs that book weddings, and one on the same day stops a
-// quote's promise and names itself on the project's page.
-export const freeDay = () => shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 3000) });
+// A day no other test is on: the store is shared with specs that book weddings,
+// and one on the same day stops a quote's promise and names itself on the
+// project's page. They start past every day a spec names or counts to from
+// today (read-once.spec.ts goes furthest, a little over 4,000). Each worker
+// counts up through a stretch of days of its own, and one that ends with a
+// failed test is followed by a new one with the next number, and so the next
+// stretch. A test counts on a day 20,000 before one of these being past.
+const FIRST_FREE_DAY = 5000;
+const FREE_DAYS_EACH = 300;
+const FREE_STRETCHES = 50;
+let freeDays = 0;
+export function freeDay(worker = Number(process.env.TEST_WORKER_INDEX ?? 0)): string {
+  const stretch = (worker % FREE_STRETCHES) * FREE_DAYS_EACH;
+  return shiftDay(studioToday(), { days: FIRST_FREE_DAY + stretch + (freeDays++ % FREE_DAYS_EACH) });
+}
 
 export type NewProjectOptions = PeopleSeed & {
   // A service slug; null leaves the service unset. Weddings by default.
@@ -141,12 +151,12 @@ export async function newProject(request: APIRequestContext, tag: string, opts: 
   return { id, email, name, eventDate, ...people };
 }
 
-// Read, write and clear one of the site's own app_settings values directly,
-// under this run's prefix, as the site stores them.
+// Read, write and clear one of the site's own app_settings values directly, as
+// the site stores them.
 export async function readSetting(key: string): Promise<unknown> {
   const db = testStore();
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
-  const { data, error } = await db.from("app_settings").select("value").eq("key", SETTINGS_PREFIX + key).maybeSingle();
+  const { data, error } = await db.from("app_settings").select("value").eq("key", key).maybeSingle();
   if (error) throw new Error(`Reading the test setting failed: ${error.message}`);
   return data?.value ?? null;
 }
@@ -156,14 +166,14 @@ export async function putSetting(key: string, value: unknown) {
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db
     .from("app_settings")
-    .upsert({ key: SETTINGS_PREFIX + key, value, updated_at: new Date().toISOString() });
+    .upsert({ key, value, updated_at: new Date().toISOString() });
   if (error) throw new Error(`Writing the test setting failed: ${error.message}`);
 }
 
 export async function clearSetting(key: string) {
   const db = testStore();
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
-  const { error } = await db.from("app_settings").delete().eq("key", SETTINGS_PREFIX + key);
+  const { error } = await db.from("app_settings").delete().eq("key", key);
   if (error) throw new Error(`Clearing the test setting failed: ${error.message}`);
 }
 

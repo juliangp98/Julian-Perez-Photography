@@ -20,7 +20,7 @@ export default function AreaProblem({
   return (
     <AreaPage>
       <h1 className={areaTitle}>{title}</h1>
-      {line && <p className="mt-3 text-[17px] text-muted">{line}</p>}
+      {line && <p className="mt-3 text-[1.0625rem] text-muted">{line}</p>}
       <div className="mt-6.5 flex flex-wrap gap-x-6 gap-y-2">
         {children ? (
           <>

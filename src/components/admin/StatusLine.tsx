@@ -28,7 +28,7 @@ export default function StatusLine({
   const id = useId();
   const due = followUp && !followUp.quiet && followUp.at <= today;
   return (
-    <div className="mt-2 text-[15px]">
+    <div className="mt-2 text-[0.9375rem]">
       <div className="flex flex-wrap items-center gap-x-2.5">
         <p className="min-w-0 wrap-anywhere">
           Status: <span className="font-medium">{status}</span>.{" "}

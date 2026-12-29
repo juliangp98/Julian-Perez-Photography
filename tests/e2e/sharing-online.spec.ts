@@ -2,6 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newBooking } from "./support/bookings";
+import type { Columns } from "./support/missing-columns";
+import { runScript } from "./support/run-script";
 import { PHONE } from "./support/phone";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { NOT_ASKED, SHARING_REFUSAL, type OnlineSharing } from "../../src/lib/sharing";
@@ -24,6 +26,11 @@ const MOVED = "A name on this project changed since you noted this, so ask them 
 const answers = (values: Record<string, unknown>) => JSON.stringify(values);
 
 const posted = (over: Record<string, unknown> = {}) => ({ ...NOT_ASKED, answer: "yes", checked: false, at: "", seen: "x", ...over });
+
+test("a store without the column says so, and finds it once the SQL has run", async () => {
+  const { sharing } = await runScript<Columns>("missing-columns");
+  expect(sharing).toEqual({ saved: "sql-missing", present: false, after: true });
+});
 
 test("admin update: an answer about sharing needs a session, a value it knows, and a project", async ({
   adminRequest,
@@ -246,6 +253,32 @@ test.describe("on a project", () => {
     await expect(sharing.getByText(ELSEWHERE)).toHaveCount(0);
     expect((await readProject(p.id, "guest_count")).guest_count).toBe(120);
     expect(await stored(p.id)).toMatchObject({ answer: "no" });
+  });
+
+  test("a save whose answer was lost goes through when it's pressed again, with nothing else changed meanwhile", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const p = await newProject(adminRequest, "Sharing lost answer");
+    await patchProject(p.id, { questionnaire_snapshot: answers({ sharingConsent: NO }) });
+    const sharing = await details(page, p.id);
+    await sharing.getByLabel(ASK).selectOption("Yes");
+    await sharing.getByLabel(TICK).check();
+    // The first save lands, and its answer never comes back.
+    await page.route(
+      "**/api/admin/update",
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(async () => (await stored(p.id))?.answer).toBe("yes");
+    const first = await stored(p.id);
+    await save(page);
+    await expect(page.getByText(SHARING_REFUSAL.changed)).toHaveCount(0);
+    expect(await stored(p.id)).toEqual(first);
   });
 
   test("their no arriving while his form is open refuses the save, shows it, and keeps what he picked", async ({

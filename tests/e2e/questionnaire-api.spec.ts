@@ -521,6 +521,7 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const url = uniqueFile("questionnaires/portraiture/", "mood board.png").replace(" ", "%20");
   await fakes.seedBlob({ url, body: Buffer.from("e2e mood board").toString("base64"), contentType: "image/png" });
   const submission = portraiture(p.email, p.id, { key: formKeyFor(p.id) });
+  const sentFrom = Date.now();
   const res = await request.post("/api/questionnaire", {
     headers: { "x-forwarded-for": freshAddress() },
     data: {
@@ -537,6 +538,13 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const link = `/files/${p.id}/${fileKey(url)}`;
   const text = String(alert?.body?.text);
   const html = String(alert?.body?.html);
+  // Submitted reads as the studio's clock, whatever the server's is, to the
+  // minute it was sent in.
+  const minutes: string[] = [];
+  for (let at = sentFrom - 60_000; at <= Date.now() + 60_000; at += 60_000) {
+    minutes.push(formatHumanDate(new Date(at), { withTime: true, timeZone: "America/New_York" }));
+  }
+  expect(minutes).toContain(/^Submitted: (.+)$/m.exec(text)?.[1]);
   expect(text).toMatch(new RegExp(`• mood board\\.png: https?://[^\\s/]+${link}\\n`));
   expect(html).toContain(link);
   for (const part of [text, html]) {
@@ -549,6 +557,28 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const opened = await adminRequest.get(link, { maxRedirects: 0 });
   expect(opened.status()).toBe(200);
   expect((await opened.body()).toString()).toBe("e2e mood board");
+});
+
+// A draft keeps its files' addresses, so it can be sent long after the daily
+// cleanup has taken a file nothing linked (file-sweep.spec.ts says when).
+test("questionnaire: a send naming an upload the store no longer holds saves the answers, and the file opens as missing", async ({
+  request,
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "Questionnaire file gone", { serviceType: "portraiture" });
+  const url = uniqueFile("questionnaires/portraiture/", "mood.png");
+  const submission = portraiture(p.email, p.id, { key: formKeyFor(p.id) });
+  const res = await submit(request, {
+    ...submission,
+    answers: { ...submission.answers, inspirationFiles: JSON.stringify([{ url, name: "mood.png", size: 14 }]) },
+  });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, attachedToProject: true });
+  expect((await answersOn(p.id)).inspirationFiles).toContain(url);
+  expect(await fakes.blobs()).toEqual(expect.not.arrayContaining([expect.objectContaining({ url })]));
+  expect((await adminRequest.get(`/files/${p.id}/${fileKey(url)}`, { maxRedirects: 0 })).status()).toBe(404);
 });
 
 // The engagements-couples questionnaire, the shortest one that asks for the
@@ -1585,6 +1615,29 @@ test.describe("a questionnaire sent twice", () => {
     }
   });
 
+  test("questionnaire: an alert that failed and goes again still says who else is on the date they gave", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+    const day = freeDay();
+    const taken = await newProject(adminRequest, "Twice taken day", { eventDate: day });
+    await patchProject(taken.id, { status: "booked", project_name: "E2E Twice Taken" });
+    const p = await newProject(adminRequest, "Twice dated");
+    const form = {
+      ...weddings(p.id, { fullName: p.name, email: p.email, partnerFullName: "Sam Lane", eventDate: day }),
+      sendId: crypto.randomUUID(),
+    };
+    await fakes.script({ emailFailures: 3 });
+    expect((await submit(keyless, form)).status()).toBe(500);
+    expect((await readProject(p.id, "event_date")).event_date).toBe(day);
+    expect((await submit(keyless, form)).status()).toBe(200);
+    const { line, text } = await newestAlert(fakes);
+    expect(line).toBe(ALREADY_LINE);
+    expect(text).toContain("This date: Booked: E2E Twice Taken.");
+  });
+
   test("questionnaire: a signed-in form whose answers were saved and whose alert failed goes again: a success, one alert saying they're there, and no word that someone else changed them", async ({
     adminRequest,
     portalPage,
@@ -1644,14 +1697,17 @@ test.describe("a questionnaire sent twice", () => {
     expect(String(held.questionnaire_pending)).toContain("Sam Rivers");
     expect((await newestAlert(fakes)).line).toBe(HELD_LINE);
 
-    // The first answers again: the changed set still waits, and the alert's
-    // second line says so.
+    // The first answers again: the changed set still waits, and the alert says
+    // so next, after who else the store has on the day they give.
     expect(await (await submit(keyless, sent("Sam Lane"))).json()).toEqual(NEUTRAL);
     expect(await heldSet(p.id)).toEqual(held);
     expect(await readProject(p.id, ANSWERS)).toMatchObject({ questionnaire_snapshot: before.questionnaire_snapshot });
     const back = await newestAlert(fakes);
     expect(back.subject).toMatch(/^New questionnaire: /);
-    expect(back.text.split("\n").filter(Boolean).slice(0, 2)).toEqual([ALREADY_LINE, OTHER_WAITING_LINE]);
+    expect(back.text.split("\n").filter((l) => l && !l.startsWith("This date: ")).slice(0, 2)).toEqual([
+      ALREADY_LINE,
+      OTHER_WAITING_LINE,
+    ]);
   });
 
   test("questionnaire: without the link, answers already waiting for review keep the set, its time and its plan PDF, and the alert says so", async ({
@@ -2006,7 +2062,9 @@ test.describe("a booking's sessions", () => {
     const { event_date: day } = (await readProject(soonest.id, "event_date")) as { event_date: string };
     const accepted = nameIn({ ...soonest, date: day });
     expect(accepted).not.toBe(nameIn(later));
-    expect((await alertNotes(fakes)).slice(0, 2)).toEqual([ALREADY_LINE, `They're on ${accepted} in ${label}.`]);
+    // Less the line on who else the store has on the day they give.
+    const notes = async () => (await alertNotes(fakes)).filter((l) => !l.startsWith("This date: "));
+    expect((await notes()).slice(0, 2)).toEqual([ALREADY_LINE, `They're on ${accepted} in ${label}.`]);
 
     await send("E2E another set");
     expect(String((await heldSet(later.id)).questionnaire_pending)).toContain("E2E another set");
@@ -2020,7 +2078,7 @@ test.describe("a booking's sessions", () => {
     expect(String(waiting.questionnaire_pending)).toContain("E2E changed set");
     await send("E2E same set");
     expect(await heldSet(soonest.id)).toEqual(waiting);
-    expect((await alertNotes(fakes)).slice(0, 3)).toEqual([
+    expect((await notes()).slice(0, 3)).toEqual([
       ALREADY_LINE,
       OTHER_WAITING_LINE,
       `They're on ${accepted} in ${label}.`,
@@ -2102,7 +2160,11 @@ test.describe("a booking's sessions", () => {
     expect((await heldSet(lost.id)).questionnaire_pending).toBeTruthy();
     expect(await snapshotOf(lost.id)).toBeNull();
     expect(await answersAndHeld(wedding.id)).toEqual(nothing);
-    expect(await alertNotes(fakes)).toEqual([BOOKING_HELD]);
+    // A closed project keeps its date, and the alert says theirs differs.
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      expect.stringMatching(/^They wrote .+ for the date\. The project still says May 1, \d{4}\.$/),
+    ]);
     expect(String((await lastAlert(fakes))?.body?.text)).toContain(`/admin/projects/${lost.id}#held-answers`);
   });
 

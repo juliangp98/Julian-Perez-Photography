@@ -232,7 +232,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
           {draft.copy.tagline && <CopyField label="Tagline" value={draft.copy.tagline} />}
           {draft.copy.description && <CopyField label="Description" value={draft.copy.description} />}
           {draft.copy.intro.length > 0 && <CopyField label="Intro" value={draft.copy.intro.join("\n\n")} />}
-          <p className="text-[15px] text-muted">
+          <p className="text-[0.9375rem] text-muted">
             AI draft. Review it, then update the page in {studioLink}. Nothing changes on the site until you save it
             there.
           </p>

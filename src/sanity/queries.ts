@@ -68,7 +68,7 @@ const DATED_POST = `_type == "journalPost" && defined(publishedAt)`;
 // A journal post whose date and time have come.
 const PUBLISHED_POST = `${DATED_POST} && publishedAt < now()`;
 
-// How long the answer that a post isn't out yet is kept, in seconds.
+// The shortest an answer is kept that a post's time will change, in seconds.
 const NOT_YET_REVALIDATE_SECONDS = 60;
 
 const POST_CARD_FIELDS = `
@@ -120,12 +120,31 @@ function read<T>(
   );
 }
 
+// How long a list of the posts may be kept: until the next one dated ahead is
+// out, never under a minute or over the usual hour. Which one is next is itself
+// kept for that hour, so for what's left of it once its time has come, the list
+// is read again each minute, and has the post.
+async function untilNextPost(): Promise<number> {
+  const next = await read<string | null>(
+    "journalPost",
+    `*[${DATED_POST} && publishedAt >= now()] | order(publishedAt asc)[0].publishedAt`,
+  );
+  if (!next) return CONTENT_REVALIDATE_SECONDS;
+  const wait = Math.ceil((Date.parse(next) - Date.now()) / 1000);
+  return Math.min(CONTENT_REVALIDATE_SECONDS, Math.max(NOT_YET_REVALIDATE_SECONDS, wait));
+}
+
+// Every post that's out, for the journal's own page. A page is kept as long as
+// its shortest read, so with a post waiting this one is made again at its time,
+// and the footer's link never leads to a journal that says it has none.
 export async function getAllPosts(): Promise<JournalPostCard[]> {
   if (!isSanityConfigured()) return [];
   return read<JournalPostCard[]>(
     "journalPost",
     `*[${PUBLISHED_POST}]
       | order(publishedAt desc) { ${POST_CARD_FIELDS} }`,
+    {},
+    { revalidate: await untilNextPost() },
   );
 }
 

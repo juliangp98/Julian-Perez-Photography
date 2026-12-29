@@ -12,6 +12,7 @@ import {
 import {
   addMessage,
   newProject,
+  patchMessage,
   patchProject,
   readMessageByKey,
   readMessages,
@@ -26,9 +27,12 @@ import {
   headersOf,
   JULIAN,
   noteSent,
+  noticesTo,
   OWNER,
   postWebhook,
   receive,
+  receivedEvent,
+  receivedKey,
   recipientsOf,
   seedEmailInquiry,
   sentTo,
@@ -37,7 +41,7 @@ import {
 } from "./support/inbound";
 import { newBooking } from "./support/bookings";
 import { GMAIL_AUTOMATIC_DETAIL, gmailKey } from "../../src/lib/email/gmail-match";
-import { mailHash } from "../../src/lib/email/inbound";
+import { mailHash, mailKey } from "../../src/lib/email/inbound";
 import { visibleToClient } from "../../src/lib/message-visibility";
 
 // Julian's mail from Gmail as julian@, which Resend's SMTP makes one email per
@@ -90,6 +94,16 @@ const bouncedCopy = (copy: GmailCopy, message = "Mailbox does not exist") =>
 // The alerts a delivery event sent the owner, by key.
 const deliveryAlerts = (calls: FakeCall[]) =>
   sentTo(calls, OWNER).filter((c) => /^(bounced|complained|failed|suppressed)-/.test(String(c.headers["idempotency-key"])));
+
+// A forwarded block as Gmail writes it: the minute it was sent, by the clock of
+// Julian's Gmail.
+const forwardedBlock = (m: { from: string; subject: string; sentAt: string; body: string; to: string }) => {
+  const at = (options: Intl.DateTimeFormatOptions) =>
+    new Date(m.sentAt).toLocaleString("en-US", { timeZone: "America/New_York", ...options });
+  const day = at({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const time = at({ hour: "numeric", minute: "2-digit" });
+  return `---------- Forwarded message ---------\nFrom: ${m.from}\nDate: ${day} at ${time}\nSubject: ${m.subject}\nTo: ${m.to}\n\n${m.body}\n`;
+};
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -817,5 +831,361 @@ test.describe("Julian's mail from Gmail", () => {
     expect(await rowOf(sent.gmailId)).toBeNull();
     await fileCopy(adminRequest, copy);
     expect((await rowOf(sent.gmailId, "status"))?.status).toBe("delivered");
+  });
+
+  // ── One email to two projects' threads ──
+
+  // A thread address's copy of one of Julian's Gmail emails, as Resend hands
+  // it over: `to` the one address it reached, every recipient only in its
+  // headers.
+  const received = (
+    request: APIRequestContext,
+    fakes: Parameters<typeof receive>[1],
+    sent: GmailMail,
+    copy: GmailCopy,
+    headers: Record<string, string>,
+    more: Partial<Parameters<typeof receive>[3]> = {},
+  ) =>
+    receive(request, fakes, { replyAddress: copy.to }, {
+      from: FROM,
+      headers: { ...headers, "X-Gmail-Original-Message-ID": sent.gmailId },
+      messageId: copy.messageId,
+      subject: sent.subject,
+      text: sent.text,
+      authentication: VERIFIED,
+      ...more,
+    });
+
+  // A project's own row for a Gmail email another project's row stands for.
+  const ownRow = (projectId: string, gmailId: string) => readMessageByKey(mailKey(projectId, mailHash(gmailId)!));
+
+  // What the site sent these addresses, Julian's own copies left out.
+  const siteSends = async (fakes: { calls: (p: "resend") => Promise<FakeCall[]> }, addresses: string[]) =>
+    (await fakes.calls("resend")).filter(
+      (c) =>
+        c.method === "POST" &&
+        !headersOf(c)["X-Gmail-Original-Message-ID"] &&
+        recipientsOf([c.body?.to, c.body?.cc].flat()).some((a) => addresses.includes(a)),
+    );
+
+  test("an email to two projects' threads is a row on each, relayed by neither, and an answer to it goes to the project it names", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    test.slow();
+    const a = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const b = await startThread(adminRequest, fakes, { clientName: "Robin Cole" });
+    const before = (await siteSends(fakes, [a.email, b.email])).length;
+    const sent = mail("The same note", { text: "The same note to both." });
+    const [toA, toB] = await gmailSend(fakes, sent, [a.replyAddress, b.replyAddress]);
+    const headers = { to: a.replyAddress, cc: b.replyAddress };
+    const first = await received(adminRequest, fakes, sent, toA, headers, { createdAt: daysAgo(1) });
+    await received(adminRequest, fakes, sent, toB, headers);
+
+    expect(await rowOf(sent.gmailId)).toMatchObject({ project_id: a.id, kind: "imported", status: "sent" });
+    expect(await ownRow(b.id, sent.gmailId)).toMatchObject({
+      project_id: b.id,
+      direction: "out",
+      kind: "imported",
+      status: "sent",
+      body_text: "The same note to both.",
+      owner_message_id: null,
+    });
+    // Nobody was sent it: each project's notice says to write it there.
+    expect(await siteSends(fakes, [a.email, b.email])).toHaveLength(before);
+    const notices = noticesTo(await fakes.calls("resend")).map((c) => String(c.body?.text));
+    expect(notices).toHaveLength(2);
+    for (const [i, name] of [[0, "Avery"], [1, "Robin"]] as const) {
+      expect(notices[i]).toContain(
+        `It was filed, not sent: it also went to another project's thread, so ${name} didn't get it. Write it in Compose to send it to ${name}.`,
+      );
+      expect(notices[i]).not.toContain("Cc list");
+    }
+    // Neither couple sees it, nor the other's thread.
+    for (const p of [a, b]) {
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(portal.getByRole("list", { name: "Messages" })).toBeVisible();
+      await expect(portal.getByText("The same note to both.")).toHaveCount(0);
+    }
+
+    // Both deliveries again, and log+ copies beside them, add nothing.
+    const count = async () => [(await readMessages(a.id, "id")).length, (await readMessages(b.id, "id")).length];
+    const rows = await count();
+    await postWebhook(adminRequest, receivedEvent(first));
+    const [, logB] = await gmailSend(fakes, sent, [a.logAddress, b.logAddress]);
+    await received(adminRequest, fakes, sent, logB, headers);
+    expect(await count()).toEqual(rows);
+
+    // His answer to that email on the second project's thread goes to its
+    // client: the message isn't on another project, it's on this one too. The
+    // sign-ins above were emails to them as well.
+    const sofar = (await siteSends(fakes, [a.email, b.email])).length;
+    await receive(adminRequest, fakes, b, {
+      from: FROM,
+      headers: { to: b.replyAddress, "in-reply-to": sent.gmailId },
+      text: "And one more thing, Robin.",
+      authentication: VERIFIED,
+    });
+    expect((await siteSends(fakes, [b.email])).at(-1)?.body?.text).toBe("And one more thing, Robin.");
+    expect(await siteSends(fakes, [a.email, b.email])).toHaveLength(sofar + 1);
+  });
+
+  test("a row filed on a project and moved off it isn't filed there again when its delivery comes twice", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const a = await startThread(adminRequest, fakes);
+    const b = await newProject(adminRequest, "gmail moved row");
+    const sent = mail("Filed, then moved");
+    const [toA, toLog] = await gmailSend(fakes, sent, [a.replyAddress, a.logAddress]);
+    const filed = await received(adminRequest, fakes, sent, toA, { to: `${a.replyAddress}, someone@elsewhere.example.com` });
+    const row = await rowOf(sent.gmailId, "id");
+    await patchMessage(String(row?.id), { project_id: b.id });
+    await postWebhook(adminRequest, receivedEvent(filed));
+    expect(await ownRow(a.id, sent.gmailId)).toBeNull();
+
+    // From log+ the row keeps no Message-ID, so when it arrived tells it.
+    const direct = mail("Written to log+, then moved");
+    const kept = await received(adminRequest, fakes, direct, toLog, { to: a.logAddress });
+    const logRow = await rowOf(direct.gmailId, "id, message_id");
+    expect(logRow?.message_id).toBeNull();
+    await patchMessage(String(logRow?.id), { project_id: b.id });
+    await postWebhook(adminRequest, receivedEvent(kept));
+    expect(await ownRow(a.id, direct.gmailId)).toBeNull();
+  });
+
+  test("one delivery that names two projects' addresses is dealt with on both when it's Julian's, and on the first alone when it's a client's", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const a = await startThread(adminRequest, fakes, { opening: null });
+    const b = await startThread(adminRequest, fakes, { opening: null });
+    const block = [
+      "---------- Forwarded message ---------",
+      "From: Riverside Venue <events@venue.example.com>",
+      "Date: Mon, Nov 17, 2025 at 3:04 PM",
+      "Subject: Load-in",
+      "",
+      "Load-in is at nine.",
+    ].join("\n");
+    await receive(adminRequest, fakes, a, { from: ADMIN, to: [a.logAddress, b.logAddress], text: block, authentication: VERIFIED });
+    for (const p of [a, b]) {
+      expect(await readMessages(p.id, "kind, subject, body_text")).toEqual([
+        { kind: "imported", subject: "Load-in", body_text: "Load-in is at nine." },
+      ]);
+    }
+    const answer = await receive(adminRequest, fakes, a, {
+      from: ADMIN,
+      to: [a.replyAddress],
+      bcc: [b.replyAddress],
+      headers: { to: a.replyAddress },
+      text: "To the first, the second in Bcc.",
+      authentication: VERIFIED,
+    });
+    expect(await readMessageByKey(receivedKey(a.id, answer.message_id!, "relay-"))).toMatchObject({ kind: "relay", to_addr: a.email });
+    expect(await readMessageByKey(receivedKey(b.id, answer.message_id!))).toMatchObject({ kind: "imported", status: "sent" });
+    expect(await siteSends(fakes, [b.email])).toHaveLength(0);
+
+    const theirs = await receive(adminRequest, fakes, a, {
+      from: `Avery <${a.email}>`,
+      to: [a.replyAddress, b.replyAddress],
+      text: "From the first project's client.",
+      authentication: VERIFIED,
+    });
+    expect(await readMessageByKey(receivedKey(a.id, theirs.message_id!))).toMatchObject({ kind: "reply", status: "received" });
+    expect(await readMessageByKey(receivedKey(b.id, theirs.message_id!))).toBeNull();
+  });
+
+  // ── Forwarded to log+ ──
+
+  test("a forwarded email the project has a row for already isn't filed twice, his own from Gmail then shows to the couple, and a held one is filed", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const block = (from: string, subject: string, sentAt: string, body: string, to = p.email) =>
+      forwardedBlock({ from, subject, sentAt, body, to });
+    // To the client, a planner in Bcc; and one to a venue, the client in Bcc.
+    const planner = stampedAddress("gmail forwarded planner");
+    const sent = mail("Your timeline", { text: "Here's the timeline.", html: "<p>Here&#39;s the <b>timeline</b>.</p>" });
+    const hidden = mail("Load-in", { text: "Load-in is at nine." });
+    for (const copy of await gmailSend(fakes, sent, [p.email, planner])) await fileCopy(adminRequest, copy);
+    for (const copy of await gmailSend(fakes, hidden, [p.email])) await fileCopy(adminRequest, copy);
+    const row = await rowOf(sent.gmailId, "id, sent_at, status");
+    const other = await rowOf(hidden.gmailId);
+    const portal = await portalPage(p.email);
+    const shows = async (text: string) => {
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(portal.getByRole("list", { name: "Messages" })).toBeVisible();
+      return (await portal.content()).includes(text);
+    };
+    expect(await shows("Your timeline")).toBe(false);
+    const at = "2025-11-17T20:04:20.000Z";
+    await addMessage(p.id, { direction: "in", kind: "reply", fromAddr: `Avery <${p.email}>`, subject: "Re: Our day", sentAt: at, body: "Thursday works." });
+    await addMessage(p.id, {
+      direction: "in",
+      kind: "reply",
+      status: "unverified",
+      fromAddr: p.email,
+      subject: "Held",
+      sentAt: at,
+      body: "Held for review.",
+    });
+    const forward = [
+      block(FROM, "Your timeline", String(row?.sent_at), "Here's the timeline."),
+      block(FROM, "Load-in", String(other?.sent_at), "Load-in is at nine.", "events@venue.example.com"),
+      block(`Avery <${p.email}>`, "Re: Our day", at, "Thursday works."),
+      block(`Avery <${p.email}>`, "Re: Our day", at, "Actually, wait."),
+      block(`Avery <${p.email}>`, "Re: Our day", "2025-11-17T20:06:00.000Z", "Or Friday."),
+      block(`Avery <${p.email}>`, "Held", at, "Held for review."),
+    ].join("\n");
+    const imported = async () =>
+      (await readMessages(p.id, "kind, body_text, sent_at"))
+        .filter((r) => r.kind === "imported" && r.body_text !== "Here's the timeline.")
+        .map((r) => [r.body_text, new Date(String(r.sent_at)).toISOString()]);
+    await receive(adminRequest, fakes, p, { from: ADMIN, to: [p.logAddress], text: forward, authentication: VERIFIED });
+    const filed = [
+      ["Actually, wait.", "2025-11-17T20:04:00.000Z"],
+      ["Held for review.", "2025-11-17T20:04:00.000Z"],
+      ["Or Friday.", "2025-11-17T20:06:00.000Z"],
+    ];
+    const turned = async () => {
+      // His row to the client is the filed one now, on its own key: the To the
+      // forward names, never the Bcc, with its own HTML, time and status.
+      const now = await rowOf(sent.gmailId);
+      expect(now).toMatchObject({
+        id: row?.id,
+        project_id: p.id,
+        kind: "imported",
+        direction: "out",
+        status: row?.status,
+        sent_at: row?.sent_at,
+        to_addr: p.email,
+        cc_addr: null,
+        message_id: null,
+        owner_message_id: sent.gmailId,
+      });
+      expect(String(now?.body_html)).toContain("timeline");
+      expect((await readMessages(p.id, "subject")).filter((r) => r.subject === "Your timeline")).toHaveLength(1);
+      // The one that names nobody of theirs stays his alone, as it was.
+      expect(await rowOf(hidden.gmailId)).toEqual(other);
+      expect((await imported()).sort()).toEqual(filed);
+    };
+    await turned();
+    const list = portal.getByRole("list", { name: "Messages" });
+    await portal.goto(`/portal/projects/${p.id}`);
+    await expect(list.getByText("Here's the timeline.").first()).toBeAttached();
+    await expect(list.getByText("Load-in is at nine.")).toHaveCount(0);
+    expect(await portal.content()).not.toContain(planner);
+    // The same forward again, as a new email, finds them all there.
+    await receive(adminRequest, fakes, p, { from: ADMIN, to: [p.logAddress], text: forward, authentication: VERIFIED });
+    await turned();
+  });
+
+  test("a forward never shows the couple his private email of the same minute, and one the site sent isn't filed twice", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const planner = stampedAddress("gmail private planner");
+    const quote = `On Mon, Nov 17, 2025 at 9:00 AM Avery <${p.email}> wrote:\n> Is it at noon?`;
+    const start = "The timeline is done and the venue has it. ".repeat(6).trim();
+    const words = "Your list is in. Look it over by Friday.";
+    const row = (subject: string, second: string, toAddr: string, body: string, kind = "gmail") =>
+      addMessage(p.id, {
+        direction: "out",
+        kind,
+        fromAddr: FROM,
+        toAddr,
+        subject,
+        body,
+        ...(body === quote ? {} : { bodyHtml: `<p>${body}</p>` }),
+        sentAt: `2025-11-17T20:04:${second}.000Z`,
+        idempotencyKey: gmailKey(freshMessageId("private")),
+      });
+    // To the planner, then to the client in the same minute: one written under
+    // the quote, and one with the same start as the planner's.
+    await row("Re: Our day", "05", planner, "Between us, they keep changing the plan.");
+    await row("Re: Our day", "40", p.email, quote);
+    await row("Timeline", "06", planner, `${start} Between us, they never read it.`);
+    await row("Timeline", "41", p.email, start);
+    await row("Re: Your list", "10", p.email, words, "compose");
+    const before = await readMessages(p.id);
+    const block = (subject: string, body: string) =>
+      forwardedBlock({ from: FROM, subject, sentAt: "2025-11-17T20:04:00.000Z", body, to: p.email });
+    const forward = [
+      block("Re: Our day", quote),
+      block("Timeline", start),
+      block("Re: Your list", `Your list\n\nJulian Perez Photography\n\n${words}\n\nBased in NOVA · Serving the DMV`),
+    ].join("\n");
+    const portal = await portalPage(p.email);
+    // Once, and again as a new email.
+    for (let i = 0; i < 2; i++) {
+      await receive(adminRequest, fakes, p, { from: ADMIN, to: [p.logAddress], text: forward, authentication: VERIFIED });
+      const after = await readMessages(p.id);
+      const kept = (r: Record<string, unknown>) => r.subject !== "Timeline" || r.to_addr !== p.email;
+      expect(after.filter(kept)).toEqual(before.filter(kept));
+      expect(after.filter((r) => !kept(r))).toEqual([expect.objectContaining({ kind: "imported", body_text: start })]);
+      await portal.goto(`/portal/projects/${p.id}`);
+      const list = portal.getByRole("list", { name: "Messages" });
+      await expect(list.getByText(start).first()).toBeAttached();
+      expect(await portal.content()).not.toMatch(/Between us/);
+      expect(await portal.content()).not.toContain(planner);
+    }
+  });
+
+  // ── Someone in Bcc ──
+
+  test("an answer on the thread with the partner in Bcc is relayed to the client alone once the partner's own copy is on his gmail row, and to both while that's in doubt", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    test.slow();
+    const partner = stampedAddress("gmail bcc partner");
+    const p = await startThread(adminRequest, fakes, { partner: { email: partner, name: "Sam Lane" } });
+    const relayed = async () => {
+      const relay = (await siteSends(fakes, [p.email, partner])).at(-1);
+      return { to: recipientsOf(relay?.body?.to), text: relay?.body?.text };
+    };
+    const answer = async (text: string, bcc: string[], between: (copies: GmailCopy[]) => Promise<unknown>) => {
+      const sent = mail("Re: Opening note", { text });
+      const [toThread, ...others] = await gmailSend(fakes, sent, [p.replyAddress, ...bcc]);
+      await between(others);
+      const email = await received(adminRequest, fakes, sent, toThread, { to: p.replyAddress });
+      return { sent, email };
+    };
+    const file = async (copies: GmailCopy[]) => {
+      for (const copy of copies) await fileCopy(adminRequest, copy);
+    };
+
+    // The partner's copy is on the row: the client alone is sent the relay.
+    const proven = await answer("Sam has this already.", [partner], file);
+    expect(await relayed()).toEqual({ to: [p.email], text: "Sam has this already." });
+    expect(await readMessageByKey(receivedKey(p.id, proven.email.message_id!, "relay-"))).toMatchObject({
+      to_addr: p.email,
+      status_detail: "Sam had it from your Gmail.",
+    });
+    expect(await rowOf(proven.sent.gmailId)).toMatchObject({ kind: "gmail", to_addr: partner });
+
+    // No row yet, or a row that says a copy bounced: both are sent it.
+    await answer("Filed too late.", [partner], async () => undefined);
+    expect(await relayed()).toEqual({ to: [p.email, partner], text: "Filed too late." });
+    await answer("Sam's copy bounced.", [partner], async ([copy]) => {
+      await fileCopy(adminRequest, copy);
+      await postWebhook(adminRequest, bouncedCopy(copy));
+    });
+    expect(await relayed()).toEqual({ to: [p.email, partner], text: "Sam's copy bounced." });
+
+    // Both in Bcc, both copies on the row: nothing is sent again, and that
+    // row, which says who it reached, is the record.
+    const before = (await siteSends(fakes, [p.email, partner])).length;
+    const both = await answer("You both have this.", [p.email, partner], file);
+    expect(await siteSends(fakes, [p.email, partner])).toHaveLength(before);
+    expect(await rowOf(both.sent.gmailId)).toMatchObject({ kind: "gmail", to_addr: `${p.email}, ${partner}` });
+    expect(await readMessageByKey(receivedKey(p.id, both.email.message_id!, "relay-"))).toBeNull();
   });
 });

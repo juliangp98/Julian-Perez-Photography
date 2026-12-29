@@ -96,7 +96,7 @@ import {
   type ClientDocumentEntry,
   type ClientRecordFull,
 } from "@/lib/clients";
-import { BOOKING_REFUSAL, type BookingView } from "@/lib/bookings";
+import { BOOKING_REFUSAL, bookingTodayOn, type BookingView } from "@/lib/bookings";
 import { bookingOf, replaceBookingAddress } from "@/lib/bookings-store";
 import { givesAwaySurprise } from "@/lib/bundles";
 import { sessionName, sessionNames } from "@/lib/project-name";
@@ -115,7 +115,7 @@ import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } fr
 import { CHANGEABLE_KINDS, OWNER_DOCUMENT_TYPES, PAYMENT_METHODS, documentType } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
-import { RECAP_FOLLOW_UP_NOTE } from "@/lib/follow-up";
+import { keptFollowUp, RECAP_FOLLOW_UP_NOTE } from "@/lib/follow-up";
 import { followUpKey } from "@/lib/project-state";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
@@ -129,7 +129,7 @@ import {
   type SharingAnswer,
   type SharingKids,
 } from "@/lib/sharing";
-import { nextSharing, sharingSeen } from "@/lib/sharing-words";
+import { nextSharing, sharingSeen, sharingStored } from "@/lib/sharing-words";
 import { isStoredFileLink } from "@/lib/uploads";
 import { webUrl } from "@/lib/web-url";
 
@@ -150,6 +150,8 @@ const documentLabel = z.string().trim().min(1).max(200);
 
 const ROUTE = "admin/update";
 const GONE = "That project wasn't found.";
+// The Call tab's, whose notes stay on screen.
+const CALL_GONE = "That project isn't here anymore.";
 const KEEPS_ITS_KIND = "That one keeps its kind. Remove it and add it again under another.";
 const PRIVATE_FILM_LINK =
   "That's a private file, so your client couldn't open it. Add a link to watch the film.";
@@ -248,6 +250,21 @@ function tellsSurprise(
   return givesAwaySurprise(after, packageName) && !givesAwaySurprise(sessions, packageName);
 }
 
+// The mark to keep when a follow-up set or moved to `at` waits for something
+// that has happened already (keptFollowUp), read from the project and its
+// booking as they are. A note left out keeps the one it has.
+async function keptAsMoved(id: string, at: string, note: string | null | undefined): Promise<string | undefined> {
+  const record = await getClientFull(id);
+  if (!record) return undefined;
+  const today = studioToday();
+  const view = await bookingOf(record, ROUTE);
+  const contractIn = !!view && !!bookingTodayOn(view.booking, view.sessions, today).get(id)?.contractIn;
+  return keptFollowUp(
+    { ...record, followUpAt: at, followUpNote: (note === undefined ? record.followUpNote : note) ?? undefined, booking: { contractIn } },
+    today,
+  );
+}
+
 // The answer about sharing as the form posts it: what it says, whether he has
 // checked their words with them, the saved answer it was made over (`at`, ""
 // for none) and what of theirs it was made beside (`seen`, SharingView's).
@@ -264,12 +281,13 @@ const sharingSchema = z.object({
 
 // What a posted answer about sharing would store, against the project as it is
 // now, or why it's refused. `names` are the ones the same save gives the
-// project. Writes nothing.
+// project. An answer made over an older one that matches what's stored has
+// nothing left to write (`there`). Writes nothing.
 async function sharingToSave(
   id: string,
   posted: z.infer<typeof sharingSchema>,
   names: { clientName?: string; partnerName?: string },
-): Promise<OnlineSharing | Response> {
+): Promise<{ next: OnlineSharing; there?: true } | Response> {
   if (!(await sharingColumnPresent())) return apiError(503, SHARING_REFUSAL.sqlMissing);
   const record = await getClientFull(id);
   if (!record) return apiError(404, GONE);
@@ -278,12 +296,14 @@ async function sharingToSave(
   const near = await listSharingNear(record, (await bookingOf(record, ROUTE))?.booking.id);
   const { at, seen, checked, ...fields } = posted;
   if (at !== (record.onlineSharing?.at ?? "") || seen !== sharingSeen(record, near)) {
-    return apiError(409, SHARING_REFUSAL.changed);
+    const stored = sharingStored(record, near, fields, checked);
+    return stored ? { next: stored, there: true } : apiError(409, SHARING_REFUSAL.changed);
   }
-  return nextSharing(record, near, fields, checked, new Date().toISOString(), {
+  const next = nextSharing(record, near, fields, checked, new Date().toISOString(), {
     clientName: names.clientName ?? record.clientName,
     partnerName: names.partnerName ?? record.partnerName,
   });
+  return { next };
 }
 
 const schema = z.object({
@@ -492,9 +512,9 @@ export const POST = defineRoute({
         if (!record) return apiError(404, GONE);
       }
     }
-    if (sharing && sharingNext) {
+    if (sharing && sharingNext && !sharingNext.there) {
       try {
-        const saved = await saveOnlineSharing(id, sharingNext, sharing.at);
+        const saved = await saveOnlineSharing(id, sharingNext.next, sharing.at);
         if (saved === "sql-missing") return apiError(503, SHARING_REFUSAL.sqlMissing);
         if (saved === "changed") return apiError(409, SHARING_REFUSAL.late);
       } catch (err) {
@@ -519,8 +539,13 @@ export const POST = defineRoute({
     if (followUp) {
       const { at, note, expect, expectNote } = followUp;
       // The day he set or moved it, for whether a message came before or after
-      // (src/lib/follow-up.ts). First, so a failure here has changed nothing.
-      if (at) await dismissToday(id, followUpKey(at), studioToday());
+      // (src/lib/follow-up.ts), and that he did once it was settled, so it
+      // shows then. First, so a failure here has changed nothing.
+      if (at) {
+        const kept = await keptAsMoved(id, at, note);
+        await dismissToday(id, followUpKey(at), studioToday());
+        if (kept) await dismissToday(id, kept, studioToday());
+      }
       if (!(await setFollowUp(id, at, note, expect, expectNote))) {
         return apiError(409, "That follow-up changed since this page loaded.");
       }
@@ -535,18 +560,20 @@ export const POST = defineRoute({
         if (call) {
           const { base, writer, seq, ...patch } = call;
           const saved = await saveCall(id, "discovery", patch, base, writer, seq);
-          if (saved?.conflict) {
+          if (!saved) return apiError(404, CALL_GONE);
+          if (saved.conflict) {
             return apiError(409, "These notes were saved somewhere else since this page opened.");
           }
-          savedAt = saved?.savedAt;
+          savedAt = saved.savedAt;
         }
         let held = false;
         let recapFollowUp = false;
         if (callSummary) {
           const saved = await saveCall(id, "discovery", { summary: callSummary });
+          if (!saved) return apiError(404, CALL_GONE);
           // Until the call is marked held, a save moves the project on, and
           // the mark comes last: if a step fails, saving again redoes them.
-          if (saved && !saved.conflict && !saved.held) {
+          if (!saved.conflict && !saved.held) {
             await advanceStatus(id, "in-conversation", "Discovery call held");
             const closed = CLIENT_STATUS_TERMINAL.includes(saved.status as ClientStatus);
             if (!closed && statusRank(saved.status) < statusRank("proposal-sent")) {
@@ -632,7 +659,7 @@ export const POST = defineRoute({
       ok: true,
       ...(file ? { file } : {}),
       // When the answer was saved, which the form's next save names.
-      ...(sharingNext ? { sharing: { at: sharingNext.at } } : {}),
+      ...(sharingNext ? { sharing: { at: sharingNext.next.at } } : {}),
     };
   },
 });

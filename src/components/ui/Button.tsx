@@ -47,16 +47,16 @@ const SHARED = "transition duration-250 disabled:pointer-events-none disabled:op
 const PILL = `inline-flex shrink-0 max-w-full items-center justify-center gap-2 rounded-full font-normal tracking-[0.01em] wrap-anywhere ${SHARED}`;
 
 const SIZES: Record<ButtonSize, string> = {
-  md: "min-h-11 px-6 py-2 text-[15px]",
-  sm: "min-h-11 px-4.5 py-2 text-[15px]",
-  icon: "size-11 text-[15px]",
+  md: "min-h-11 px-6 enlarged:px-3 py-2 text-[0.9375rem]",
+  sm: "min-h-11 px-4.5 enlarged:px-3 py-2 text-[0.9375rem]",
+  icon: "size-11 text-[0.9375rem]",
   round: "size-13 border border-background/45 hover:bg-background/12",
   tool: "size-8 text-sm",
   inline: "",
 };
 
 // Words with no edge, so a side padding would only push them out of line.
-const WORDS = `inline-flex min-h-11 shrink-0 max-w-full items-center gap-1 text-left text-[15px] wrap-anywhere ${SHARED}`;
+const WORDS = `inline-flex min-h-11 shrink-0 max-w-full items-center gap-1 text-left text-[0.9375rem] wrap-anywhere ${SHARED}`;
 const INLINE = `inline text-left ${SHARED}`;
 
 // What's on is read from the attribute a screen reader hears, so the two can't
@@ -75,7 +75,7 @@ const LOOKS: Record<ButtonVariant, string> = {
   main: "border border-accent text-center text-foreground hover:bg-accent hover:text-white",
   send: "border border-send bg-send text-center text-background hover:border-accent hover:bg-accent hover:text-white",
   second:
-    "text-foreground underline decoration-rule decoration-1 underline-offset-[7px] hover:text-accent-text hover:decoration-accent",
+    "text-foreground underline decoration-rule decoration-1 underline-offset-[0.4375rem] hover:text-accent-text hover:decoration-accent",
   text: "text-muted underline decoration-rule underline-offset-4 hover:text-foreground",
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
@@ -97,7 +97,7 @@ export function buttonClass(variant: ButtonVariant, size: ButtonSize = "md") {
 
 // The browser's own button inside a file box, drawn as `main`.
 export const FILE_BUTTON =
-  "block w-full text-sm text-muted file:mr-4 file:min-h-11 file:cursor-pointer file:rounded-full file:border file:border-accent file:bg-transparent file:px-4.5 file:text-[15px] file:text-foreground hover:file:bg-accent hover:file:text-white disabled:file:opacity-50";
+  "block w-full text-sm text-muted file:mr-4 file:min-h-11 file:cursor-pointer file:rounded-full file:border file:border-accent file:bg-transparent file:px-4.5 file:text-[0.9375rem] file:text-foreground hover:file:bg-accent hover:file:text-white disabled:file:opacity-50";
 
 type Common = {
   variant: ButtonVariant;

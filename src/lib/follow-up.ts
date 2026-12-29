@@ -5,13 +5,15 @@
 // the couple writes, they book), so whether it still shows is a rule worked
 // out each time it's read, by Today, the morning email, the board, the
 // project's header and its next step alike. One in his own words is never
-// settled and never moved here. Pure, and read by the browser.
+// settled and never moved here, and neither is one of the site's he moved to
+// another day himself after what it waits for had happened: he wants it then.
+// Pure, and read by the browser.
 
 import type { BookingContactOn } from "./bookings";
 import { statusRank, type ClientStatus } from "./client-status";
 import { EMAIL_TEMPLATES, type FollowUpWait } from "./email/email-pipeline";
 import { eventDay, shiftDay, studioDayOf } from "./field-format";
-import { bookingPosition, followUpKey, isBooked, lostAt, replyKey } from "./project-state";
+import { bookingPosition, followUpKey, isBooked, keptFollowUpKey, lostAt, replyKey } from "./project-state";
 
 // The follow-up the call summary's first save sets, and the note it set
 // before, which a project may still hold.
@@ -109,25 +111,47 @@ export function followUpState(p: FollowUpProject, today: string): FollowUpState 
   const note = p.followUpNote?.trim() ?? "";
   const as = (quiet?: FollowUpQuiet, at = stored): FollowUpState => ({ at, note, stored, ...(quiet ? { quiet } : {}) });
   const rule = SET_BY_SITE.get(note);
-  switch (rule?.waitsFor) {
+  if (!rule) return as();
+  const settled = waitFor(p, today, rule.waitsFor);
+  // One he moved here himself after that stays his (keptFollowUp).
+  if (settled) return as(p.todayDismissed?.[keptFollowUpKey(stored, rule.waitsFor)] ? undefined : settled);
+  return rule.waitsFor === "reply" ? afterTheyWrote(p, stored, rule.days, as) : as();
+}
+
+// Why what a follow-up waits for has happened, or undefined while it hasn't.
+function waitFor(
+  p: FollowUpProject,
+  today: string,
+  waitsFor: FollowUpWait | "call",
+): Exclude<FollowUpQuiet, "reply"> | undefined {
+  switch (waitsFor) {
     case "questionnaire": {
-      if (p.questionnaireSnapshot?.trim()) return as("questionnaire");
+      if (p.questionnaireSnapshot?.trim()) return "questionnaire";
       const shoot = eventDay(p.eventDate);
-      return as((shoot && shoot < today) || statusRank(p.status) >= statusRank("shot") ? "shoot" : undefined);
+      return (shoot && shoot < today) || statusRank(p.status) >= statusRank("shot") ? "shoot" : undefined;
     }
     // Signed is where the booking last stood, not the status now: answers
     // move a booked project to Planning by themselves, and a paid invoice
     // alone is no signature.
     case "agreement":
-      return as(bookingPosition(p) === "contract-signed" ? "signed" : undefined);
+      return bookingPosition(p) === "contract-signed" ? "signed" : undefined;
     case "call":
-      return as(isBooked(p) ? "booked" : undefined);
     case "reply":
-      return isBooked(p) ? as("booked") : afterTheyWrote(p, stored, rule.days, as);
+      return isBooked(p) ? "booked" : undefined;
     // The anniversary email clears its own when it's sent (apply-send.ts).
     default:
-      return as();
+      return undefined;
   }
+}
+
+// The mark to keep as Julian sets or moves a follow-up to `at` himself, when it
+// has one of the site's notes and what that waits for has happened already: he
+// wants it then all the same. Undefined for any other. `at` and the note are the
+// ones it will have.
+export function keptFollowUp(p: FollowUpProject, today: string): string | undefined {
+  const { waitsFor } = SET_BY_SITE.get(p.followUpNote?.trim() ?? "") ?? {};
+  const settled = waitsFor && waitFor(p, today, waitsFor);
+  return settled && p.followUpAt ? keptFollowUpKey(p.followUpAt, waitsFor) : undefined;
 }
 
 // One that waits for the couple to answer, once they have: hidden while their

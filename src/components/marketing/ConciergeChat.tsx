@@ -41,7 +41,7 @@ export default function ConciergeChat({ variant }: { variant: "panel" | "docked"
   // shown in its place. The log itself isn't live, since a kept conversation
   // is put into it whole on a full load.
   const [said, setSaid] = useState("");
-  useEffect(() => chat.onAnswer((words) => setSaid(words.replace(/\*\*|`/g, ""))), []);
+  useEffect(() => chat.onAnswer((words) => setSaid(words.replace(/\*\*|`/g, "").replace(MARKDOWN_LINK, "$1"))), []);
 
   useEffect(() => {
     // Keep the transcript pinned to the latest turn by scrolling the log
@@ -199,7 +199,7 @@ export default function ConciergeChat({ variant }: { variant: "panel" | "docked"
         />
         <div className="flex items-end gap-2.5">
           <div className="min-w-0 flex-1">
-            <label htmlFor={`cc-input-${variant}`} className="mb-1 block text-[15px] font-medium tight:sr-only">
+            <label htmlFor={`cc-input-${variant}`} className="mb-1 block text-[0.9375rem] font-medium tight:sr-only">
               Your question
             </label>
             {/* An iPhone zooms the page in on a box whose text is under 16px, so
@@ -217,7 +217,7 @@ export default function ConciergeChat({ variant }: { variant: "panel" | "docked"
               }}
               rows={2}
               maxLength={QUESTION_MAX}
-              className="block w-full resize-none rounded-md border border-field bg-white px-3 py-2 text-base leading-snug transition focus:border-foreground focus:outline-none sm:pointer-fine:text-[15px] tight:h-11"
+              className="block w-full resize-none rounded-md border border-field bg-white px-3 py-2 text-base leading-snug transition focus:border-foreground focus:outline-none sm:pointer-fine:text-[0.9375rem] tight:h-11"
             />
           </div>
           {!docked && send}
@@ -262,35 +262,52 @@ function Bubble({
 }
 
 // --- Lightweight reply formatter -------------------------------------------
-// The concierge model emits light Markdown — **bold**, dash lists, and bare
-// site paths like /inquire. Render a safe subset so it reads cleanly and links
+// The concierge model emits light Markdown (**bold**, dash lists), bare site
+// paths like /inquire and email addresses, and the route puts a call's page at
+// Square under its name (src/lib/ai/call-links.ts). Render a safe subset so it reads cleanly and links
 // work, instead of showing literal asterisks and dead text. Tables/headings are
 // discouraged in the prompt; if one slips through it degrades to plain text.
 
 // Known internal routes that get auto-linked when written as a bare path. The
 // allow-list avoids false positives (dates like 6/12/2027 never match).
 const ROUTE = "inquire|services|portfolio|faq|book|client|journal|about|questionnaire";
+const EMAIL = "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+";
 const INLINE_RE = new RegExp(
   // [label](href)                     bare url                internal path
-  `\\[([^\\]]+)\\]\\((\\/[^\\s)]+|https?:\\/\\/[^\\s)]+)\\)|(https?:\\/\\/[^\\s)]+)|(\\/(?:${ROUTE})(?:\\/[\\w-]+)*)`,
+  `\\[([^\\]]+)\\]\\((\\/[^\\s)]+|https?:\\/\\/[^\\s)]+|mailto:[^\\s)]+)\\)|(https?:\\/\\/[^\\s)]+)|(\\/(?:${ROUTE})(?:\\/[\\w-]+)*)` +
+    // email address
+    `|(${EMAIL})`,
   "g",
 );
+const MARKDOWN_LINK = /\[([^\]]+)\]\([^\s)]+\)/g;
+
+// An email address with the places it may be broken: before its "@" and its
+// dots. The bubble's own rule breaks a piece only where it's still too long.
+const breakable = (address: string) =>
+  address.split(/(?=[@.])/).map((piece, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {piece}
+    </Fragment>
+  ));
 
 function InlineLink({ href, children }: { href: string; children: React.ReactNode }) {
   const cls = "underline underline-offset-2 hover:opacity-80";
+  if (href.startsWith("mailto:")) {
+    return (
+      <a href={href} className={cls}>
+        {typeof children === "string" && children.includes("@") ? breakable(children) : children}
+      </a>
+    );
+  }
   return href.startsWith("/") ? (
     <Link href={href} className={cls}>
       {children}
     </Link>
   ) : (
-    // break-all so a long bare URL wraps inside the bubble instead of
-    // overflowing its width.
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`${cls} break-all`}
-    >
+    // A bare address fills its line and breaks wherever that ends. Words, a
+    // call's name say, break between them.
+    <a href={href} target="_blank" rel="noopener noreferrer" className={children === href ? `${cls} break-all` : cls}>
       {children}
     </a>
   );
@@ -309,7 +326,7 @@ function renderInline(input: string, keyBase: string): React.ReactNode[] {
   });
 }
 
-// Link markdown links, bare URLs, and internal paths.
+// Link markdown links, bare URLs, internal paths and email addresses.
 function renderLinks(text: string, keyBase: string): React.ReactNode[] {
   const re = new RegExp(INLINE_RE.source, "g");
   const out: React.ReactNode[] = [];
@@ -322,6 +339,12 @@ function renderLinks(text: string, keyBase: string): React.ReactNode[] {
       out.push(
         <InlineLink key={`${keyBase}-l${i}`} href={m[2]}>
           {m[1]}
+        </InlineLink>,
+      );
+    } else if (m[5]) {
+      out.push(
+        <InlineLink key={`${keyBase}-l${i}`} href={`mailto:${m[5]}`}>
+          {m[5]}
         </InlineLink>,
       );
     } else {

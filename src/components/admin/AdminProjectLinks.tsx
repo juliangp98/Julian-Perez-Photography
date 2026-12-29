@@ -105,8 +105,8 @@ export default function AdminProjectLinks({
   const [dueAt, setDueAt] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "add" | "upload" | an entry id
   // Why the last change didn't work, and where: "add" for the form, or an
-  // entry id.
-  const [error, setError] = useState<{ at: string; text: string } | null>(null);
+  // entry id. `file` marks an upload that failed.
+  const [error, setError] = useState<{ at: string; text: string; file?: boolean } | null>(null);
   // What the last change did, and whether it was one of the form's: an entry
   // that's changed or gone says so under the list.
   const [done, setDone] = useState<{ text: string; adding: boolean } | null>(null);
@@ -114,6 +114,9 @@ export default function AdminProjectLinks({
   const [fileError, setFileError] = useState("");
   // The kind chosen takes a link alone, so no upload is offered for it.
   const linkOnly = !!documentType(type)?.linkOnly;
+  // The line about an upload that failed waits with its file until a kind that
+  // takes one is chosen.
+  const addFailed = error?.at === "add" && !(error.file && linkOnly);
 
   function clearLines() {
     setError(null);
@@ -298,7 +301,7 @@ export default function AdminProjectLinks({
         <FormStatus state={done && !done.adding ? "ok" : "idle"} ok={done?.text} className="mt-2.5 block" />
         {done && fileError && <FormStatus state="error" error={fileError} className="mt-1.5 block" />}
         {booking && (
-          <p className="mt-3 text-[15px] text-muted print:hidden">
+          <p className="mt-3 text-[0.9375rem] text-muted print:hidden">
             {`A contract or payments for all of ${booking.label} go on the Details tab. `}
             <Link href={`/admin/projects/${projectId}?tab=details#booking-money`} className={textLink}>
               Open contract and payments
@@ -344,7 +347,7 @@ export default function AdminProjectLinks({
                 <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
               )}
             </div>
-            <p className="text-[15px] text-muted">{movesLine(owes)}</p>
+            <p className="text-[0.9375rem] text-muted">{movesLine(owes)}</p>
             <div>
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                 <Button
@@ -357,12 +360,14 @@ export default function AdminProjectLinks({
                 >
                   Add link
                 </Button>
-                {/* An upload already under way keeps its button until it's done. */}
-                {(!linkOnly || busy === "upload") && (
+                {/* Hidden rather than taken out, since it holds the file of an
+                    upload that failed. One under way keeps its button. */}
+                <div className={linkOnly && busy !== "upload" ? "hidden" : "contents"}>
                   <UploadButton
                     projectId={projectId}
                     variant="text"
                     disabled={busy !== null}
+                    failed={!!error?.file}
                     ready={() => !dueHalfTyped()}
                     onStart={() => {
                       setBusy("upload");
@@ -373,15 +378,15 @@ export default function AdminProjectLinks({
                     }}
                     onError={(words) => {
                       setBusy(null);
-                      setError({ at: "add", text: words });
+                      setError({ at: "add", text: words, file: true });
                     }}
                   >
                     Upload a file instead
                   </UploadButton>
-                )}
+                </div>
               </div>
               <FormStatus
-                state={error?.at === "add" ? "error" : done?.adding ? "ok" : "idle"}
+                state={addFailed ? "error" : done?.adding ? "ok" : "idle"}
                 ok={done?.text}
                 error={error?.text}
                 className="mt-1.5 block"

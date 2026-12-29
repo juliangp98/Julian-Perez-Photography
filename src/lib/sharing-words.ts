@@ -16,6 +16,7 @@ import { answerLabel, evaluateShowIf, isAnswerEmpty, listQuestionnaires, type Fi
 import {
   NOT_ASKED,
   SHARING_ANSWERS,
+  SHARING_KEYS,
   type OnlineSharing,
   type SharingFields,
   type SharingLine,
@@ -186,6 +187,27 @@ export function sharingView<R extends SharingRow>(record: SharingRow, near: read
     held: held.map((h) => (h.row.id === record.id ? "" : nameOf(h.row as R))),
     check: !checks.length ? "none" : checks.every(([id, p]) => saw[id] === p) ? "checked" : "waiting",
   };
+}
+
+// The saved answer, when a save says what it says already: the same choices and
+// note and, with `checked`, nothing of theirs he hasn't checked. The same save
+// sent twice does, so one whose first answer was lost isn't told that he
+// changed it himself. Null when it would change something, and when the answer
+// no longer stands for the people on the project now (standing): the same words
+// are then a new answer, for someone else.
+export function sharingStored(
+  record: SharingRow,
+  near: readonly SharingRow[],
+  fields: SharingFields,
+  checked: boolean,
+): OnlineSharing | null {
+  const saved = record.onlineSharing;
+  if (!saved || SHARING_KEYS.some((k) => (k === "note" ? fields.note.trim() !== saved.note : fields[k] !== saved[k]))) {
+    return null;
+  }
+  const { saw, moved } = standing(record);
+  const unread = checked && Object.entries(read(record, near).toCheck).some(([id, print]) => saw[id] !== print);
+  return moved || unread ? null : saved;
 }
 
 // What a save stores. Only `checked`, his word that he asked them, takes their

@@ -52,14 +52,17 @@ const OLD_NOTES: Record<string, string> = {
     "Already have a photo package booked? Reach out and we'll talk through which video tier fits. See the [Weddings](/services/weddings) page for photo tier inclusions. Hybrid bookings get a single contract and a single point of contact.",
 };
 
-type Drawn = { rows: ReturnType<typeof rowsOf>; note?: string };
-const drawnOf = (s: ServiceCategory): Drawn => ({ rows: rowsOf(s), note: olderNote(s) });
+type Drawn = { rows: ReturnType<typeof rowsOf>; note?: string; services: { slug: string }[] };
+const drawnOf = (s: ServiceCategory, on = services): Drawn => ({ rows: rowsOf(s), note: olderNote(s), services: on });
 async function drawn(each: Drawn[]): Promise<string[]> {
-  const { stdout } = await promisify(execFile)(
+  const drawing = promisify(execFile)(
     process.execPath,
-    ["--import", "tsx", "tests/e2e/support/render-planning-more.tsx", JSON.stringify(each)],
+    ["--import", "tsx", "tests/e2e/support/render-planning-more.tsx"],
     { timeout: 30_000 },
   );
+  // Each has every service with it, which is more than Linux takes as one argument.
+  drawing.child.stdin?.end(JSON.stringify(each));
+  const { stdout } = await drawing;
   return JSON.parse(stdout) as string[];
 }
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -89,9 +92,21 @@ test("no link the older notes held is lost from the block, with the questions in
   expect(withQuestions[slugs.indexOf("weddings")]).toContain('href="/services/wedding-films"');
 });
 
+test("a link typed into a service's own text is plain words while the service it leads to isn't on the site", async () => {
+  const newborn = { ...service("newborn"), guides: [], comboNote: OLD_NOTES.newborn };
+  const without = services.filter(({ slug }) => slug !== "family-celebrations");
+  const [all, hidden] = await drawn([drawnOf(newborn), drawnOf(newborn, without)]);
+  expect(all).toContain('href="/services/family-celebrations"');
+  expect(hidden).not.toContain("family-celebrations");
+  expect(hidden).toContain('href="/services/maternity"');
+  // Not a word of it goes.
+  expect(words(hidden).replace(/ /g, "")).toBe(words(all).replace(/ /g, ""));
+  expect(hidden).toContain("a cake smash, Family Celebrations has documentary event coverage");
+});
+
 test("every answer is drawn under its question", async () => {
   const asked = services.filter((s) => s.guides?.length);
-  const htmls = await drawn(asked.map(drawnOf));
+  const htmls = await drawn(asked.map((s) => drawnOf(s)));
   asked.forEach((s, i) => {
     for (const { question, line } of s.guides!) expect(words(htmls[i]), s.slug).toContain(`${question} ${line}`);
   });

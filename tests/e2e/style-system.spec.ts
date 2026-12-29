@@ -206,10 +206,18 @@ test("a page places a kit piece and never redraws it", () => {
 });
 
 test("no text is under 14px", () => {
-  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+r?em)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/;
-  expect(["text-xs", "text-[13px]", "text-[0.8rem]", "fontSize: 12,"].filter((c) => !small.test(c))).toEqual([]);
+  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+em|0?\.(?:[0-7]\d*|8(?:[0-6]\d*|7(?:[0-4]\d*)?)?)rem)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/;
+  expect(["text-xs", "text-[13px]", "text-[0.8rem]", "text-[0.87rem]", "fontSize: 12,"].filter((c) => !small.test(c))).toEqual([]);
+  expect(["text-[0.875rem]", "text-[0.9375rem]", "text-[1.0625rem]"].filter((c) => small.test(c))).toEqual([]);
   // Emails and PDFs have sizes of their own.
   expect(offenders(small).filter((path) => !/^src\/lib\/(?:email|pdf)\//.test(path))).toEqual([]);
+});
+
+test("a size of text is in rem, so it grows with the visitor's own", () => {
+  const fixed = /\btext-\[\d*\.?\d+px\]|\bfontSize:\s*(?:\d|["']\d*\.?\d+px["'])/;
+  expect(["text-[15px]", "sm:text-[42px]", "file:text-[15px]", 'fontSize: "36px",', "fontSize: 16,"].filter((c) => !fixed.test(c))).toEqual([]);
+  // Emails and PDFs have sizes of their own.
+  expect(offenders(fixed).filter((path) => !/^src\/lib\/(?:email|pdf)\//.test(path))).toEqual([]);
 });
 
 test("capitals are only on the gold words over a group and on Most popular", () => {
@@ -354,8 +362,12 @@ test("bookings are read and written in bookings-store.ts alone, and the bundle c
   const portal = files.filter((f) => /^src\/(app\/portal|components\/portal)\//.test(f.path));
   expect(portal.map((f) => f.path)).toContain("src/app/portal/bookings/[id]/page.tsx");
   expect(portal.filter((f) => /\bbooking(Of|WithSessions|ViewFrom)\b/.test(f.code)).map((f) => f.path)).toEqual([]);
-  // The portal's one reader narrows them to the person (coupleRows).
-  const whole = ["src/lib/messages.ts", "src/lib/booking-thread.ts", "src/lib/portal-view.ts", "src/app/api/admin/ai/route.ts"];
+  // The portal's one reader narrows them to the person (coupleRows), and a
+  // forward from Julian is checked against them, shown to nobody.
+  const whole = [
+    ...["src/lib/messages.ts", "src/lib/booking-thread.ts", "src/lib/portal-view.ts"],
+    ...["src/app/api/admin/ai/route.ts", "src/lib/email/relay.ts"],
+  ];
   expect(offenders(/\blistMessagesOf\(/, whole)).toEqual([]);
   expect(
     offenders(/\bPortalBundles\b|\b(set|clear)Bundle(Admin|ForEmail)\b|\bapplyBundle\b|\/api\/(admin|portal)\/bundle\b/),
@@ -394,8 +406,10 @@ test("a project's first place is named by placeName, and a journal post is read 
   expect(code).toMatch(/DATED_POST = `_type == "journalPost" && defined\(publishedAt\)`/);
   expect(code).toMatch(/PUBLISHED_POST = `\$\{DATED_POST\} && publishedAt < now\(\)`/);
   // Only a post's own address reads by a date alone, first the list of them all
-  // and then the post, and checks the time itself.
-  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(4);
+  // and then the post, and checks the time itself. The other is the next one
+  // still to come, read for its time alone.
+  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(5);
+  expect(code).toMatch(/\$\{DATED_POST\} && publishedAt >= now\(\)\] \| order\(publishedAt asc\)\[0\]\.publishedAt/);
   expect(code).toMatch(/if \(!post \|\| Date\.parse\(post\.publishedAt\) < Date\.now\(\)\) return post;/);
 });
 
@@ -536,12 +550,13 @@ test("nothing a visitor or a client downloads brings every service's prices or e
     "src/lib/price-history.ts",
   ];
   const [his, theirs] = [true, false].map((one) => browserFiles().filter((path) => isHis(path) === one));
-  // The project form offers every package, so the hub is excused the prices.
-  expect(wayTo("src/components/admin/AdminProjectEditForm.tsx", lists)).toBeDefined();
   expect(waysTo(theirs, lists)).toEqual([]);
-  // Its questions it has no use for: the answers are drawn on the server.
-  expect(wayTo("src/app/admin/projects/[id]/page.tsx", ["src/lib/questionnaires.ts"])).toBeDefined();
-  expect(waysTo(his, ["src/lib/questionnaires.ts"])).toEqual([]);
+  // The hub is excused the bundles alone, whose sessions its booking parts
+  // match. Its pages hand over the services' names and the packages', and draw
+  // the answers on the server.
+  const notHisEither = lists.filter((path) => path !== "src/lib/bundles.ts");
+  for (const path of notHisEither.slice(0, 3)) expect(wayTo("src/app/admin/projects/[id]/page.tsx", [path]), path).toBeDefined();
+  expect(waysTo(his, notHisEither)).toEqual([]);
 });
 
 // The viewers, the calendar and the editor are heavy, and most visits never

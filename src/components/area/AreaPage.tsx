@@ -13,7 +13,7 @@ export default function AreaPage({
 }) {
   return (
     <section
-      className={`mx-auto w-full max-w-7xl px-6 pb-12 sm:pb-18 lg:px-10 ${back ? "pt-3 sm:pt-5" : "pt-7 sm:pt-12"}`}
+      className={`mx-auto w-full max-w-7xl px-6 enlarged:px-3 pb-12 sm:pb-18 lg:px-10 ${back ? "pt-3 sm:pt-5" : "pt-7 sm:pt-12"}`}
     >
       {back && (
         <BackLink href={back.href} className="print:hidden">
@@ -26,7 +26,7 @@ export default function AreaPage({
 }
 
 // A page's title in either area: 46px, and 36 on a phone.
-export const areaTitle = "font-serif text-4xl leading-[1.15] text-balance wrap-break-word sm:text-[46px]";
+export const areaTitle = "font-serif title-36 leading-[1.15] text-balance wrap-break-word sm:title-46";
 
 // The title of one part of a page in either area: 25px, and 23 on a phone.
-export const partTitle = "font-serif text-[23px] leading-[1.3] text-balance wrap-break-word sm:text-[25px]";
+export const partTitle = "font-serif title-23 leading-[1.3] text-balance wrap-break-word sm:title-25";

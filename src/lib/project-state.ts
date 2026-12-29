@@ -69,8 +69,32 @@ export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
 // hides nothing, being no later than today.
 export const followUpKey = (day: string) => `follow-up:${day}`;
 
+// The key kept beside it when what that follow-up waits for (`rule`, as
+// src/lib/follow-up.ts names it) had happened already: he wants it then, so
+// it's his own from there. Named with the rule, so another follow-up the site
+// sets for that day never reads it.
+export const keptFollowUpKey = (day: string, rule: string) => `${followUpKey(day)}:${rule}`;
+
+// The key of Today's row for a date hold that ended, by its last day. A lead
+// that closes keeps the day under it too (keepHoldDay in clients.ts).
+export const holdKey = (day: string) => `hold:${day}`;
+
+// Whether a project had a hold that's cleared now, which only closing it does:
+// a lead closed and reopened. Its marks name each hold's last day.
+export function heldBefore(p: { holdUntil?: string; todayDismissed?: Record<string, string> }): boolean {
+  return !p.holdUntil && Object.keys(p.todayDismissed ?? {}).some((key) => /^hold:\d{4}-\d{2}-\d{2}$/.test(key));
+}
+
+// The key of the line that a client's answers name another date or package than
+// the project (detailsApart in src/lib/details-apart.ts), by both of them, so
+// when either changes the line shows again.
+const KEY_WORDS = 80;
+export const apartKey = ({ id, wrote, says }: { id: string; wrote: string; says: string }) =>
+  [`apart:${id}`, ...[wrote, says].map((words) => words.toLowerCase().slice(0, KEY_WORDS))].join("|");
+
 // Whether a mark on Today hides its row: marked handled, or snoozed until a
-// day after today. The project page's next step reads the same marks.
+// day after today. The project page's next step reads the same marks, and so do
+// its lines about what their answers say otherwise.
 export function hiddenByMark(mark: string | undefined, today: string): boolean {
   if (!mark) return false;
   return mark === "handled" || (DAY.test(mark) && mark > today);

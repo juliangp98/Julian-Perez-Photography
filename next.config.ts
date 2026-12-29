@@ -171,8 +171,10 @@ const nextConfig: NextConfig = {
 
 // Wrap with Sentry's build-time integration so errors thrown by API
 // routes / server components / client components flow into the
-// project's Sentry org. The wrapper is a no-op at runtime when the
-// DSN is unset (see sentry.{client,server,edge}.config.ts); the
+// project's Sentry org. Whether Sentry runs, and which project it
+// reports to, is settled in sentry.shared.ts, which the server's, the
+// edge's and the browser's setups read (sentry.server.config.ts,
+// sentry.edge.config.ts and src/instrumentation-client.ts). The
 // build-time source-map upload is gated separately on
 // `SENTRY_AUTH_TOKEN` being present, so local builds without that
 // token skip the upload step cleanly.
@@ -199,11 +201,6 @@ export default withSentryConfig(nextConfig, {
   // side errors will fail.
   tunnelRoute: "/monitoring",
 
-  webpack: {
-    // Tree-shaking options for reducing bundle size
-    treeshake: {
-      // Automatically tree-shake Sentry logger statements to reduce bundle size
-      removeDebugLogging: true,
-    },
-  },
+  // Leave the lines Sentry logs about itself out of the scripts.
+  bundleSizeOptimizations: { excludeDebugStatements: true },
 });

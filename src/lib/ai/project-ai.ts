@@ -37,7 +37,7 @@ import type {
   ShootBrief,
 } from "@/lib/ai-results";
 import { discoveryGuide, guideQuestions, tailoredKey } from "@/lib/discovery-guides";
-import { placeName } from "@/lib/place-name";
+import { placeName, placeShown } from "@/lib/place-name";
 import { pricesFor } from "@/lib/price-history";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
@@ -68,7 +68,7 @@ export function assessProjectInquiry(record: ClientRecordFull): Promise<InquiryT
     eventDate: record.eventDate,
     budget: record.budget,
     guestCount: record.guestCount,
-    venue: placeName(record.locations?.[0]),
+    venue: placeShown(record.locations?.[0]),
     referral: record.referral,
     message: record.inquiryMessage,
   });
@@ -93,17 +93,23 @@ const briefSchema = z.object({
 // call is in, or without AI. It's read by Julian alone, but printed and carried
 // to the shoot, so it's told the facts a client may read, which hold no budget,
 // referral or payment, with every place and his notes on it. `messages` are the
-// project's, or its booking's, whose sessions `booking` names.
+// project's, or its booking's, whose sessions `booking` names, and `session` is
+// whether it has one (projectFacts).
 export async function buildShootBrief(
   record: ClientRecordFull,
-  { messages, people, booking }: { messages: ClientMessage[]; people: PeopleFor; booking?: PromptBooking },
+  {
+    messages,
+    people,
+    booking,
+    session,
+  }: { messages: ClientMessage[]; people: PeopleFor; booking?: PromptBooking; session: boolean },
 ): Promise<{ result: ShootBrief; read: BriefSource[] } | null> {
   if (!briefHasMaterial(record)) return null;
   const clean = (text: string) => withoutContacts(text);
   const call = briefCall(record);
   const { system, prompt, read } = shootBriefRequest({
     facts: [
-      ...projectFacts(record, "client", { withPlan: false, booking }),
+      ...projectFacts(record, "client", { withPlan: false, booking, session }),
       ...(record.locations ?? []).flatMap((place) => {
         const said = [placeName(place), place.address?.trim(), place.notes?.trim()].filter(Boolean);
         return said.length ? [`Place: ${clean([...new Set(said)].join(". "))}`] : [];
@@ -390,7 +396,7 @@ export async function summarizeCall(
   if (!valid.success) throw new AiParseError("Call summary", answerProblem(json, valid.error));
   const { updates: u, ...summary } = valid.data;
   const packageNames = new Set([...(service?.packages ?? []), ...bundles].map((p) => p.name));
-  const venue = placeName(record.locations?.[0]);
+  const venue = placeShown(record.locations?.[0]);
   const updates: DraftedCallSummary["updates"] = {};
   if (u.guestCount != null && u.guestCount !== record.guestCount) updates.guestCount = u.guestCount;
   if (u.eventDate && u.eventDate !== record.eventDate) updates.eventDate = u.eventDate;

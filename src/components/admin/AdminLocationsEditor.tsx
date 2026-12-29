@@ -30,7 +30,7 @@ export default function AdminLocationsEditor({
         </Button>
       </div>
       {locations.length === 0 ? (
-        <p className="text-[15px] text-muted">
+        <p className="text-[0.9375rem] text-muted">
           No locations yet. Add a venue or address.
         </p>
       ) : (

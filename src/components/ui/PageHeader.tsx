@@ -9,9 +9,10 @@ import Breadcrumb, { type Crumb } from "./Breadcrumb";
 
 // The title's look alone, for a page that lays its top out another way (a
 // journal post). 56px, and 42 on a phone. A screen under 375px
-// wide gets a little less, so "questionnaires" fits on one.
+// wide gets a little less, so "questionnaires" fits on one, and so does a phone
+// with larger text, which it grows with only as far as that word allows.
 export const pageTitle =
-  "font-serif text-[clamp(2.25rem,11.2vw,2.625rem)] leading-[1.1] text-balance wrap-break-word sm:text-[56px]";
+  "font-serif text-[clamp(36px,11.2vw,2.625rem)] leading-[1.1] text-balance wrap-break-word sm:title-56";
 
 export default function PageHeader({
   title,

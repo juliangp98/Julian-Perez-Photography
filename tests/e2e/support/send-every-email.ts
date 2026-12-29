@@ -569,6 +569,7 @@ async function main() {
           today(4, "Casey's Wedding", "Second payment due Friday", "Send a reminder"),
         ],
         "2026-11-30",
+        ["First Year Bundle isn't offered. Its package was renamed in Studio."],
       )!,
     ),
   );

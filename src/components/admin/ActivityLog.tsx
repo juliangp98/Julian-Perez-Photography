@@ -50,7 +50,7 @@ export default function ActivityLog({
                 {l.when && <span className="text-sm text-muted">{l.when}</span>}
               </div>
               {l.note && (
-                <p className="mt-0.5 text-[15px] whitespace-pre-line text-muted wrap-anywhere">{l.note}</p>
+                <p className="mt-0.5 text-[0.9375rem] whitespace-pre-line text-muted wrap-anywhere">{l.note}</p>
               )}
             </li>
           ))}

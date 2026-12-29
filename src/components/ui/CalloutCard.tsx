@@ -40,9 +40,9 @@ export default function CalloutCard({
   return (
     <Panel tone={tone === "accent" ? "accent" : "default"} size={size} className={className}>
       {eyebrow && <Label tone="gold">{eyebrow}</Label>}
-      <Title className={`font-serif ${size === "lg" ? "text-2xl" : "text-[21px] leading-snug"} ${eyebrow ? (size === "lg" ? "mt-2" : "mt-1") : ""}`}>{title}</Title>
+      <Title className={`font-serif ${size === "lg" ? "text-2xl" : "text-[1.3125rem] leading-snug"} ${eyebrow ? (size === "lg" ? "mt-2" : "mt-1") : ""}`}>{title}</Title>
       {description && (
-        <p className={size === "lg" ? "mt-2 text-sm leading-relaxed text-muted" : "mt-1.5 text-[15px] text-muted"}>
+        <p className={size === "lg" ? "mt-2 text-sm leading-relaxed text-muted" : "mt-1.5 text-[0.9375rem] text-muted"}>
           {description}
         </p>
       )}

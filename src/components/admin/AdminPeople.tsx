@@ -29,9 +29,9 @@ import { postJson } from "@/lib/post-json";
 // so a retry after a failure goes once, and a new partner gets a new key. On a
 // session of a booking (`booking`) the partner is every session's, which the
 // partner's confirms say; the Cc list stays this session's own. While the
-// project is a surprise (`partnerLeftOut`), a partner on it shows with a line
-// saying they're left out, in place of the one on what a partner gets, and the
-// route refuses a new one and the invite. On a booking that shows them the
+// project is a surprise (`surprise`), a partner on it shows with a line saying
+// they're left out, the empty field says nothing of what a partner gets, and
+// the route refuses a new one and the invite. On a booking that shows them the
 // surprise all the same (`surpriseSeen`), a red line on every session says so
 // instead. What to change when it's no longer one (SURPRISE_OVER) shows under
 // that line, or under the field when a new partner was refused for it.
@@ -46,7 +46,7 @@ export default function AdminPeople({
   partnerEmail,
   partnerName,
   ccEmails,
-  partnerLeftOut = false,
+  surprise = false,
   surpriseSeen = false,
   booking,
 }: {
@@ -56,8 +56,8 @@ export default function AdminPeople({
   partnerEmail?: string;
   partnerName?: string;
   ccEmails: string[];
-  // The partner gets nothing yet: it's a surprise whose day hasn't passed.
-  partnerLeftOut?: boolean;
+  // It's a surprise whose day hasn't passed, so a partner gets nothing yet.
+  surprise?: boolean;
   // They can see it all the same: they're the client on another session of
   // the booking (givesAwaySurprise in src/lib/bundles.ts).
   surpriseSeen?: boolean;
@@ -79,7 +79,7 @@ export default function AdminPeople({
   const invite = useRef<{ for: string; key: string } | null>(null);
 
   const showPartnerField = !partnerEmail || editing;
-  const partnerHelp = partnerLeftOut
+  const partnerHelp = surprise
     ? undefined
     : `Gets your emails from the site and the answers it relays, with ${first}. Can write on the thread, and signs in to the client portal with this address.`;
 
@@ -201,7 +201,7 @@ export default function AdminPeople({
   }
 
   const partnerLine = <FormStatus state={atPartner ? state : "idle"} error={line} />;
-  const seenLine = surpriseSeen && <p className="text-[15px] text-danger">{SURPRISE_SEEN}</p>;
+  const seenLine = surpriseSeen && <p className="text-[0.9375rem] text-danger">{SURPRISE_SEEN}</p>;
 
   return (
     <div className="space-y-6">
@@ -222,7 +222,7 @@ export default function AdminPeople({
               placeholder="name@example.com"
               autoComplete="off"
             />
-            {partnerError === SURPRISE_REFUSAL && <p className="text-[15px] text-muted">{SURPRISE_OVER}</p>}
+            {partnerError === SURPRISE_REFUSAL && <p className="text-[0.9375rem] text-muted">{SURPRISE_OVER}</p>}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <Button
                 variant="main"
@@ -255,10 +255,10 @@ export default function AdminPeople({
             <p className={labelClass}>Partner</p>
             <div className="wrap-anywhere">
               {partnerName?.trim() && <p>{partnerName}</p>}
-              <p className={partnerName?.trim() ? "text-[15px] text-muted" : ""}>{partnerEmail}</p>
+              <p className={partnerName?.trim() ? "text-[0.9375rem] text-muted" : ""}>{partnerEmail}</p>
             </div>
-            {(partnerLeftOut || surpriseSeen) && (
-              <div className="mt-2 space-y-1 text-[15px] text-muted">
+            {(surprise || surpriseSeen) && (
+              <div className="mt-2 space-y-1 text-[0.9375rem] text-muted">
                 {seenLine || <p>{PARTNER_LEFT_OUT}</p>}
                 <p>{SURPRISE_OVER}</p>
               </div>

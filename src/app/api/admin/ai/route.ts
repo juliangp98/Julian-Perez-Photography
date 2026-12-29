@@ -113,6 +113,7 @@ async function briefFrom(record: ClientRecordFull) {
     messages: read.messages,
     people: read.rowPeople,
     booking: promptBooking(view, read.sessions),
+    session: !!view,
   });
 }
 
@@ -206,7 +207,12 @@ async function summarizeThread(
   const asked = byMade.find((s) => s.inquiryMessage?.trim());
   const called = byMade.find((s) => callParts(s).length);
   const request = threadSummaryRequest({
-    facts: projectFacts(current, "internal", { withPlan: false, booking: named, money: booked?.booking.money }),
+    facts: projectFacts(current, "internal", {
+      withPlan: false,
+      booking: named,
+      money: booked?.booking.money,
+      session: !!view,
+    }),
     inquiry: withoutContacts(asked?.inquiryMessage ?? ""),
     call: callParts(called),
     events: sessionEvents(sessions, current, named, booked?.booking.money),

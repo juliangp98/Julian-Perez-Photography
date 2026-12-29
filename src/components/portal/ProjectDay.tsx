@@ -104,7 +104,7 @@ export default function ProjectDay({
         heading
       ) : (
         <OpensUnder heading={heading} title={title} name={name} level={level === 3 ? 4 : 3}>
-          <p className="mt-1 mb-5 text-[15px] text-muted">
+          <p className="mt-1 mb-5 text-[0.9375rem] text-muted">
             {asPartner
               ? "I’ll see any changes you make here."
               : "Keep your contact info current. I’ll see any changes you make here."}

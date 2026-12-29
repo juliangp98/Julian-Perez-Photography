@@ -830,7 +830,11 @@ suspected of being exposed, and as part of a quarterly audit.
       alone, and never sent. A verified forward's blocks are each believed as
       they read (their From, To and Cc), since the owner chooses what he
       forwards there, and a block that claims the client's address is filed
-      as theirs.
+      as theirs. An email of his own from Gmail that the thread has already,
+      which only he sees, is shown to the couple by a forward only when it
+      went to those of the two the block names and its words are the
+      block's from first to last (`forwardShows` in
+      `src/lib/email/forwarded.ts`).
 - [ ] The owner's mail from Gmail as julian@ is filed from Resend's own
       record of what it sent (the `email.sent` event and its get, and the
       daily check's walk of its list), through the API key alone: nothing

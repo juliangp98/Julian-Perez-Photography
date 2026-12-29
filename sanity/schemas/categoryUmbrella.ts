@@ -30,7 +30,7 @@ export const categoryUmbrella = defineType({
       title: "Machine ID",
       type: "string",
       description:
-        "Stable identifier — must match the `Umbrella` union in src/lib/types.ts. Do not change; renaming the visible label is the Title field below.",
+        "The name the site itself knows this group by, so it can't be changed. To rename the group, change the title below.",
       readOnly: true,
       validation: (r) => r.required(),
     }),

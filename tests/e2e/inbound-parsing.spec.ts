@@ -23,8 +23,10 @@ import {
   withoutImagePlaceholders,
   htmlText,
   quotesAlert,
+  type ForwardedMessage,
 } from "../../src/lib/email/inbound";
-import { answerReachesLine } from "../../src/lib/email/thread-mail";
+import { forwardedAlready, forwardShows, type ForwardedRow } from "../../src/lib/email/forwarded";
+import { answerReachesLine, SITE_SENDS } from "../../src/lib/email/thread-mail";
 
 // The pure pieces of inbound mail handling, run without a browser or server.
 
@@ -314,6 +316,164 @@ test("a forwarded block's folded To and Cc lines are read whole", () => {
   expect(m.body).toBe("Here's the timeline.");
   // A block without a Cc line has none.
   expect(parseForwarded("---------- Forwarded message ---------\nFrom: a@example.com\n\nHi")[0].cc).toBeUndefined();
+});
+
+test("a forwarded block's time is the clock of Julian's Gmail, in summer and in winter, wherever the server is", () => {
+  const dated = (date: string) => parseForwarded(`---------- Forwarded message ---------\nFrom: a@example.com\nDate: ${date}\n\nHi`)[0].date;
+  expect(dated("Mon, Nov 17, 2025 at 3:04 PM")).toBe("2025-11-17T20:04:00.000Z");
+  expect(dated("Tue, Jul 1, 2025 at 9:30 AM")).toBe("2025-07-01T13:30:00.000Z");
+  expect(dated("Tue, 1 Jul 2025 09:30:00 +0000")).toBe("2025-07-01T09:30:00.000Z");
+  expect(dated("sometime in June")).toBeUndefined();
+});
+
+// ── Forwards a project has already (src/lib/email/forwarded.ts) ──
+
+const COUPLE = { client: { email: "avery@example.com" }, partner: { email: "sam@example.com" } };
+
+test("a forwarded block is there already by its sender, subject and minute, and each row stands for one block", () => {
+  const block = (date: string | undefined, more: Partial<{ from: string; subject: string; body: string }> = {}) => ({
+    from: "Avery <avery@example.com>",
+    subject: "Re: Our day",
+    body: "Hi",
+    date,
+    ...more,
+  });
+  const row = (sentAt: string): ForwardedRow => ({
+    kind: "reply",
+    fromAddr: '"Avery Lane" <Avery@example.com>',
+    subject: " re:  Our day",
+    sentAt,
+  });
+  const there = (blocks: ReturnType<typeof block>[], rows: ForwardedRow[]) => [...forwardedAlready(blocks, rows, COUPLE).keys()];
+  const at = "2025-11-17T20:04:00.000Z";
+  const next = "2025-11-17T20:05:00.000Z";
+  expect(there([block(at)], [row("2025-11-17T20:04:40.000Z")])).toEqual([0]);
+  // Sent late in one minute, on the site early in the next.
+  expect(there([block(at)], [row("2025-11-17T20:05:02.000Z")])).toEqual([0]);
+  expect(there([block(at)], [row("2025-11-17T20:06:00.000Z")])).toEqual([]);
+  expect(there([block(at)], [row("2025-11-17T20:03:59.000Z")])).toEqual([]);
+  // Two a minute apart with one on the project: only that one is there.
+  expect(there([block(at), block(next)], [row("2025-11-17T20:05:10.000Z")])).toEqual([1]);
+  expect(there([block(at), block(next)], [row("2025-11-17T20:04:10.000Z")])).toEqual([0]);
+  expect(there([block(at, { from: "sam@example.com" })], [row(at)])).toEqual([]);
+  expect(there([block(at, { subject: "Our day, part two" })], [row(at)])).toEqual([]);
+  expect(there([block(undefined)], [row(at)])).toEqual([]);
+  // Two in one minute under one subject are told by their words, however the
+  // lines are wrapped; a text that's missing says nothing against it.
+  const said = (bodyText: string) => ({ ...row(at), bodyText });
+  expect(there([block(at, { body: "Actually, make it Friday." })], [said("Thursday works.")])).toEqual([]);
+  expect(there([block(at, { body: "Thursday\n works." })], [said(" Thursday works.\n")])).toEqual([0]);
+  expect(there([block(at, { body: "" })], [said("Thursday works.")])).toEqual([0]);
+  const pairs = (blocks: ReturnType<typeof block>[], rows: ForwardedRow[]) =>
+    [...forwardedAlready(blocks, rows, COUPLE)].sort(([a], [b]) => a - b);
+  const two = [said("First."), said("Second.")];
+  expect(pairs([block(at, { body: "Second." }), block(at, { body: "First." })], two)).toEqual([
+    [0, 1],
+    [1, 0],
+  ]);
+  // One with no words leaves the other its own row, whichever comes first.
+  expect(pairs([block(at, { body: "" }), block(at, { body: "First." })], two)).toEqual([
+    [0, 1],
+    [1, 0],
+  ]);
+});
+
+test("his own from Gmail may show to the couple only when it went to those of them the forward names, with every word the same", () => {
+  const LONG = "The timeline is done and the venue has it. ".repeat(6);
+  const at = "2025-11-17T20:04:00.000Z";
+  const block = (body: string, more: Partial<ForwardedMessage> = {}): ForwardedMessage => ({
+    from: "Julian <julian@example.com>",
+    to: "Avery <avery@example.com>",
+    subject: "Re: Our day",
+    date: at,
+    body,
+    ...more,
+  });
+  const sent = (to: string, bodyText: string | undefined, second: number, kind: ForwardedRow["kind"] = "gmail"): ForwardedRow => ({
+    kind,
+    fromAddr: "Julian Perez <julian@example.com>",
+    toAddr: to,
+    subject: "Re: Our day",
+    bodyText,
+    sentAt: `2025-11-17T20:04:${String(second).padStart(2, "0")}.000Z`,
+  });
+  // The row a block is taken for, and whether the couple may then see it.
+  const taken = (b: ForwardedMessage, rows: ForwardedRow[]) => {
+    const found = forwardedAlready([b], rows, COUPLE).get(0);
+    return found === undefined ? null : { row: found, shows: forwardShows(rows[found], b, COUPLE) };
+  };
+  const planner = "planner@events.example.com";
+
+  // An email of nothing but its quote, or files, beside a private one of the
+  // same minute: his row to them holds the quote, and neither is shown.
+  const quoted = "On Mon, Nov 17, 2025 Avery wrote:\n> Is it at noon?";
+  const between = sent(planner, "Between us, they keep changing the plan.", 5);
+  expect(taken(block(""), [between, sent("avery@example.com", quoted, 40)])).toEqual({ row: 1, shows: false });
+  expect(taken(block(""), [between, sent("avery@example.com", undefined, 40)])).toEqual({ row: 1, shows: false });
+  expect(taken(block(""), [between])).toBeNull();
+
+  // The same words to both, with more for the planner past the first 200
+  // letters: theirs is the one that shows, and the planner's never stands in.
+  const more = sent(planner, `${LONG}Between us, they keep changing the plan.`, 5);
+  expect(taken(block(LONG), [more, sent("avery@example.com", LONG, 40)])).toEqual({ row: 1, shows: true });
+  expect(taken(block(LONG), [more])).toBeNull();
+  // Nor when the longer one reached them too: it's taken for theirs, unshown.
+  expect(taken(block(LONG), [{ ...more, toAddr: `${planner}, avery@example.com` }])).toEqual({ row: 0, shows: false });
+
+  // To them with others in Bcc, however the lines are wrapped.
+  const timeline = sent(`avery@example.com, ${planner}`, "Here's the timeline.", 5);
+  expect(taken(block("Here's the\n timeline."), [timeline])).toEqual({ row: 0, shows: true });
+  expect(taken(block("Here's the timeline.", { to: planner, cc: "Avery <Avery@example.com>" }), [timeline])).toEqual({ row: 0, shows: true });
+  // A forward that names nobody of theirs, or one of them it never reached.
+  expect(taken(block("Here's the timeline.", { to: planner }), [timeline])).toEqual({ row: 0, shows: false });
+  expect(taken(block("Here's the timeline.", { cc: "sam@example.com" }), [timeline])).toBeNull();
+  // Any other kind of row is seen or not by its own rule.
+  expect(forwardShows({ ...timeline, kind: "imported" }, block("Here's the timeline."), COUPLE)).toBe(false);
+});
+
+test("a forwarded email the site sent in its own layout is there already, however its layout reads", () => {
+  const at = "2025-11-17T20:04:00.000Z";
+  const words = "Hi Avery,\n\nYour timeline is ready, with the family list at the end. Look it over by Friday.";
+  // The text a mail app makes of the site's email (BrandedEmailLayout): the
+  // preview, the studio's name and the foot around the words.
+  const laidOut = `Your timeline\n\nJulian Perez Photography\n\n${words}\n\nBased in NOVA · Serving the DMV\njulianperezphotography.com`;
+  const block = (body: string): ForwardedMessage => ({
+    from: "Julian Perez <julian@example.com>",
+    to: "avery@example.com",
+    subject: "Re: Our day",
+    date: at,
+    body,
+  });
+  const row = (kind: ForwardedRow["kind"], bodyText: string, second = 10): ForwardedRow => ({
+    kind,
+    fromAddr: "julian@example.com",
+    toAddr: "avery@example.com",
+    subject: "Re: Our day",
+    bodyText,
+    sentAt: `2025-11-17T20:04:${second}.000Z`,
+  });
+  const pairs = (blocks: ForwardedMessage[], rows: ForwardedRow[]) =>
+    [...forwardedAlready(blocks, rows, COUPLE)].sort(([a], [b]) => a - b);
+  for (const kind of SITE_SENDS) {
+    expect(pairs([block(laidOut)], [row(kind, words)]), kind).toEqual([[0, 0]]);
+    // A link or a list its email words another way.
+    expect(pairs([block(laidOut)], [row(kind, `Look here: https://example.com/a\n${words}`)]), kind).toEqual([[0, 0]]);
+    expect(forwardShows(row(kind, words), block(words), COUPLE), kind).toBe(false);
+  }
+  // Two of one minute each take their own row, and a third is new.
+  const second = "One more thing: bring the rings.";
+  const rows = [row("compose", second), row("relay", words, 20)];
+  expect(pairs([block(laidOut), block(second)], rows)).toEqual([
+    [0, 1],
+    [1, 0],
+  ]);
+  expect(pairs([block("Or call me."), block(laidOut), block(second)], rows)).toEqual([
+    [1, 1],
+    [2, 0],
+  ]);
+  // His own from Gmail in that minute takes its own row, not the site's.
+  const gmail = [row("compose", second), row("gmail", "See you at noon.", 20)];
+  expect(pairs([block("See you at noon.")], gmail)).toEqual([[0, 1]]);
 });
 
 // ── Mail to julian@ (src/lib/email/direct.ts) ──

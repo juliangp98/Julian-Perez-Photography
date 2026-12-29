@@ -33,11 +33,11 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { AddService } from "@/components/admin/AddSessionForm";
 import { useSavedFields } from "@/components/admin/use-saved-fields";
 import { PAYMENT_METHODS } from "@/lib/labels";
 // Imported directly (not via @/lib/content) so this client component doesn't
 // pull the server-only content layer into the browser bundle.
-import { services } from "@/lib/services-data";
 import TextField from "@/components/ui/fields/TextField";
 import EmailField from "@/components/ui/fields/EmailField";
 import PhoneField from "@/components/ui/fields/PhoneField";
@@ -92,6 +92,7 @@ export default function AdminProjectEditForm({
   namePlaceholder,
   aiEnabled = false,
   booking,
+  services,
   bundles = [],
   sharing: sharingView,
   hasPartner = false,
@@ -107,6 +108,10 @@ export default function AdminProjectEditForm({
   namePlaceholder?: string;
   // When true, offers a "Draft with AI" button on the client-facing plan summary.
   aiEnabled?: boolean;
+  // Every service, with its packages' names, and the project's own when Studio
+  // no longer has it. The page hands them over, so the prices and the rest stay
+  // on the server.
+  services: AddService[];
   // On a session of a booking: its name, and the packages its other
   // sessions hold, which this one can be included in.
   booking?: { label: string; included: string[] };
@@ -202,14 +207,14 @@ export default function AdminProjectEditForm({
   // service, so the package selection can never contradict the service.
   function setService(serviceType: string) {
     const svc = services.find((s) => s.slug === serviceType);
-    const keepPackage = !!svc?.packages.some((p) => p.name === v.package);
+    const keepPackage = !!svc?.packages.includes(v.package);
     form.set({ serviceType, package: keepPackage ? v.package : "" });
   }
 
   // Packages offered by the currently-selected service drive the package list.
   const currentService = services.find((s) => s.slug === v.serviceType);
   const packageOptions = [
-    ...(currentService?.packages ?? []).map((p) => p.name),
+    ...(currentService?.packages ?? []),
     ...(booking ? [] : bundles.filter((b) => b.services.includes(v.serviceType)).map((b) => b.name)),
   ];
   // On a booking, the packages this session can be included in, keeping one
@@ -298,7 +303,7 @@ export default function AdminProjectEditForm({
     <form onSubmit={submit} data-prints="" className="space-y-9">
       <fieldset>
         <legend className={partTitle}>Shared with the client</legend>
-        <p className="mt-1 text-[15px] text-muted">The client sees these in their portal.</p>
+        <p className="mt-1 text-[0.9375rem] text-muted">The client sees these in their portal.</p>
         <Panel size="roomy" className="mt-3.5 space-y-5">
           <div>
             <label htmlFor="a-project-name" className={labelClass}>
@@ -342,13 +347,7 @@ export default function AdminProjectEditForm({
               onChange={setService}
               placeholder="Select a service"
               clearable
-              options={[
-                ...services.map((s) => ({ value: s.slug, label: s.title })),
-                // Preserve an existing slug that isn't in the current catalog.
-                ...(v.serviceType && !services.some((s) => s.slug === v.serviceType)
-                  ? [{ value: v.serviceType, label: v.serviceType }]
-                  : []),
-              ]}
+              options={services.map((s) => ({ value: s.slug, label: s.title }))}
             />
             <SelectField
               id="a-package"
@@ -441,7 +440,7 @@ export default function AdminProjectEditForm({
               focusRequest={planFocus}
             />
             {planStatus === "drafted" && (
-              <p className="mt-1.5 text-[15px] font-medium text-accent-text">
+              <p className="mt-1.5 text-[0.9375rem] font-medium text-accent-text">
                 AI draft. Review and edit before saving.
               </p>
             )}
@@ -451,7 +450,7 @@ export default function AdminProjectEditForm({
 
       <fieldset>
         <legend className={partTitle}>Private</legend>
-        <p className="mt-1 text-[15px] text-muted">
+        <p className="mt-1 text-[0.9375rem] text-muted">
           Only you see these. Notes go in the activity log.
         </p>
         <Panel size="roomy" className="mt-3.5 space-y-5">

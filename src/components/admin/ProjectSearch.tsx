@@ -150,7 +150,7 @@ export default function ProjectSearch({
 
       {matches && (
         <div>
-          <p role="status" className="text-[15px] text-muted">
+          <p role="status" className="text-[0.9375rem] text-muted">
             {matches.length} project{matches.length === 1 ? "" : "s"}
             {summary ? ` · ${summary}` : ""}
           </p>

@@ -123,7 +123,7 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
         </div>
       )}
 
-      <p className="mt-6 text-[15px] text-muted" aria-live="polite">
+      <p className="mt-6 text-[0.9375rem] text-muted" aria-live="polite">
         {filtered.length} {filtered.length === 1 ? "question" : "questions"}
       </p>
 
@@ -146,7 +146,7 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
                     {faq.serviceSlug && (
                       <Link
                         href={`/services/${faq.serviceSlug}`}
-                        className="mt-3 inline-block text-[15px] text-accent-text underline underline-offset-4 hover:text-foreground"
+                        className="mt-3 inline-block text-[0.9375rem] text-accent-text underline underline-offset-4 hover:text-foreground"
                       >
                         View {faq.serviceTitle}{" "}details &amp; pricing →
                       </Link>

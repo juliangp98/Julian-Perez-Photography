@@ -22,6 +22,7 @@ import { QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE, type EmailToken } from "@/lib/
 import { LINK_TOKENS } from "@/lib/email/link-markers";
 import { outfitLine } from "@/lib/what-to-wear";
 import { bookedOn, type BookingView } from "@/lib/bookings";
+import { heldBefore } from "@/lib/project-state";
 
 // The questionnaire's link marker, as a line that asks for it holds it.
 const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
@@ -157,6 +158,7 @@ export async function emailTokens(
     holdLine: holdLine({
       check: date,
       holdUntil: record.holdUntil,
+      heldBefore: heldBefore(record),
       booked: bookedOn(record, booking, today),
       today,
     }),

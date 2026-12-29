@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 import { copyCheck } from "../../src/lib/copy-check";
 import copyRules from "../../src/lib/copy-rules.json";
@@ -75,3 +76,8 @@ for (const { name, says } of CASES) {
     for (const [text, problems] of Object.entries(says)) expect(problemsIn(text), JSON.stringify(text)).toEqual(problems);
   });
 }
+
+test("the lint reads the site's own strings and Studio's help lines, and finds nothing", () => {
+  const said = execFileSync(process.execPath, ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "scripts/check-copy.mjs"], { encoding: "utf8" });
+  expect(said.trim()).toBe("Copy check: clean, in src and sanity/schemas.");
+});

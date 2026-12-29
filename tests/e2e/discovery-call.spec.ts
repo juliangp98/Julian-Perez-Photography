@@ -24,6 +24,7 @@ import {
   knownService,
   tailoredKey,
 } from "../../src/lib/discovery-guides";
+import { EMPTY_SUMMARY } from "../../src/lib/calls";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 
 // The discovery call, on a project's Call tab: a guide per kind of shoot
@@ -187,6 +188,29 @@ test("answers and notes autosave, and survive a reload", async ({ adminRequest, 
 
   await page.reload();
   await expect(page.getByLabel("How did you two meet? How long have you been together?")).toHaveValue("College, six years");
+  await expect(page.getByLabel("My notes")).toHaveValue("Wants a relaxed day");
+});
+
+test("notes for a project deleted in another tab say it isn't here anymore, and stay on screen", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "deleted call");
+  await callTab(page, p.id);
+  const gone = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+  expect(gone.status(), await gone.text()).toBe(200);
+  for (const data of [{ call: { notes: "Too late" } }, { callSummary: { ...EMPTY_SUMMARY, event: "Garden wedding" } }]) {
+    const res = await adminRequest.post("/api/admin/update", { data: { id: p.id, ...data } });
+    expect(res.status()).toBe(404);
+    expect(await res.json()).toEqual({ error: "That project isn't here anymore." });
+  }
+
+  await page.getByLabel("My notes").fill("Wants a relaxed day");
+  await page.getByLabel("My notes").press("Tab");
+  const line = "That project isn't here anymore, so these notes have nowhere to save. Copy anything you want to keep.";
+  await expect(page.getByRole("alert").filter({ hasText: line })).toBeVisible();
+  await expect(page.getByText(/^Saved/)).toHaveCount(0);
   await expect(page.getByLabel("My notes")).toHaveValue("Wants a relaxed day");
 });
 

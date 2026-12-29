@@ -50,7 +50,7 @@ export const pkg = defineType({
     defineField({
       name: "price",
       type: "string",
-      description: "Free-form — e.g. '$3,600' or 'Starting at $1,200'.",
+      description: "The price in words or an amount, e.g. '$3,600' or 'Starting at $1,200'.",
       validation: (r) => r.required(),
     }),
     defineField({
@@ -75,7 +75,7 @@ export const pkg = defineType({
       name: "group",
       type: "string",
       description:
-        "Optional sub-section label — e.g. 'Solo' vs 'Group' for graduation packages, or 'Hybrid Photo + Video' vs 'Solo' for wedding-films tiers. Leave blank for most services.",
+        "A heading over some of the packages, e.g. 'Solo' and 'Group' for graduation, or 'Hybrid Photo + Video' and 'Solo' for wedding films. Leave blank for most services.",
     }),
     defineField({
       name: "inclusions",
@@ -204,7 +204,7 @@ const faqFields = [
     type: "text",
     rows: 3,
     description:
-      "Plain text — markdown is not rendered here. Keep to 2–3 sentences.",
+      "Plain text, in two or three sentences. A link or bold doesn't work here.",
     validation: (r) => r.required(),
   }),
 ];
@@ -220,7 +220,7 @@ export const serviceCategory = defineType({
       type: "slug",
       options: { source: "title", maxLength: 60 },
       description:
-        "URL slug — must match the `ServiceSlug` union in src/lib/types.ts. Changing this breaks /services/<slug> URLs.",
+        "The end of the page's address, after /services/. Don't change it: every link to the page would break, and the site knows the service's gallery, questionnaire and projects by it.",
       validation: (r) => r.required(),
     }),
     defineField({
@@ -232,7 +232,7 @@ export const serviceCategory = defineType({
       name: "umbrella",
       type: "reference",
       to: [{ type: "categoryUmbrella" }],
-      description: "Top-level grouping — controls nav megamenu placement.",
+      description: "The group it's listed under, in the menu and on the Services page.",
       validation: (r) => r.required(),
     }),
     defineField({
@@ -285,7 +285,7 @@ export const serviceCategory = defineType({
       type: "string",
       hidden: true,
       description:
-        "Deprecated legacy /public path — superseded by the Hero photo upload below. Left hidden to avoid confusion; safe to ignore.",
+        "The site doesn't use this one. The Hero photo below took its place.",
     }),
     defineField({
       name: "heroPhoto",

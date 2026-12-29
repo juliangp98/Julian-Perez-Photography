@@ -74,6 +74,7 @@ import {
 } from "@/lib/bookings";
 import { bookingOf, confirmBookingSessions, getBooking } from "@/lib/bookings-store";
 import { listSentEmails } from "@/lib/messages";
+import { holdKey } from "@/lib/project-state";
 import { questionnaireOutstanding, sentTemplates } from "@/lib/next-step";
 import { hasQuestionnaire } from "@/lib/questionnaire-rules";
 import { sessionName, sessionNames } from "@/lib/project-name";
@@ -332,7 +333,7 @@ export async function applySendEffects(
   // the Today row about that hold, as it settles the project page's step.
   if (template.id === "proposal-follow-up" && record.holdUntil && record.holdUntil <= today) {
     try {
-      await dismissToday(record.id, `hold:${record.holdUntil}`, "handled");
+      await dismissToday(record.id, holdKey(record.holdUntil), "handled");
     } catch (err) {
       report(err, "hold-row");
     }

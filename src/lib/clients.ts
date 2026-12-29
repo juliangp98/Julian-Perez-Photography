@@ -75,7 +75,7 @@ import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { answersWithin, collaboratorDocuments, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames, type NameableRecord } from "@/lib/project-name";
-import { isBooked } from "@/lib/project-state";
+import { holdKey, isBooked, isClosed } from "@/lib/project-state";
 import { apartLines, detailsApart, type DetailApart } from "@/lib/details-apart";
 import {
   differingAnswers,
@@ -1832,7 +1832,9 @@ export type FormOutcome = "applied" | "filled" | "held" | "already";
 // became of them, and on a surprise they were applied to, a line for the date
 // and the package they give otherwise than it does and that it keeps (`kept`,
 // from apartLines; the activity log says it of applied ones already). The date
-// they gave a project that had none, or another (`dateSet`, as sent). Held, the
+// they gave a project that had none, or another (`dateSet`, as sent), and again
+// when the same answers come twice: the first send's alert, which said who else
+// is on that date, may never have gone. Held, the
 // plan PDF of the held set these replaced (`replacedPdf`, for the caller to delete), or that the
 // same answers were waiting there already (`waiting`), that set left as it
 // came. That they make it a surprise its partner, who's on the project, would
@@ -1932,8 +1934,20 @@ const joinProjection = () =>
   (pendingGroup.present && pendingAtGroup.present
     ? ", questionnaire_pending, questionnaire_pending_service, questionnaire_pending_at, questionnaire_pending_pdf"
     : "");
-// How many times answers are joined to a project that keeps changing.
-const JOIN_TRIES = 3;
+// How many times a write that lands only while the project is as it was read
+// is tried, each on a fresh read.
+const WRITE_TRIES = 5;
+// Whether such a write has a try left, after a pause that lets whatever changed
+// the project finish: about 60 ms before the second and twice as long before
+// each one after, give or take half, so two writers don't keep meeting.
+async function anotherTry(tried: number): Promise<boolean> {
+  if (tried >= WRITE_TRIES) return false;
+  if (tried) {
+    const pause = 60 * 2 ** (tried - 1) * (0.5 + Math.random());
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+  return true;
+}
 
 // A stored plan PDF, as the project lists it.
 export type PlanEntry = { label: string; url: string };
@@ -2119,12 +2133,15 @@ function bookedCheck(contractIn: ContractIn): (row: QRow) => Promise<boolean> {
 
 // What the owner's alert says of answers that didn't change a booked project's
 // own details, being held, there already or only filling blanks: a line for
-// the date and the package they give otherwise (detailsApart). `session` is
-// whether it's a booking's, where the package is never theirs to say.
+// the date and the package they give otherwise (detailsApart), and on a closed
+// one for the date. `session` is whether it's a booking's, where the package is
+// never theirs to say.
 async function keptBeside(row: QRow, coming: Coming, session: boolean): Promise<{ kept?: string[] }> {
   const project = { eventDate: row.event_date, package: row.package, serviceType: row.service_type, session };
-  const kept = apartLines(detailsApart(snapshotAnswers(coming.answers.answersJson), project, { justCame: true }));
-  return kept.length && (await coming.booked(row)) ? { kept } : {};
+  const closed = isClosed(row.status ?? undefined);
+  const apart = detailsApart(snapshotAnswers(coming.answers.answersJson), project, { justCame: true });
+  const kept = apartLines(closed ? apart.filter((d) => d.id === "eventDate") : apart);
+  return kept.length && (closed || (await coming.booked(row))) ? { kept } : {};
 }
 
 // Whether a project's answers say anything.
@@ -2186,9 +2203,11 @@ type Join = {
 // blank fields filled. The partner's are read from their side
 // (partnerSubmitOf). `at` is when they came. `packageName` is the session's
 // real package on a booking, where the package is never synced. On a booked
-// project whose answers came by themselves (`keepsBooked`), its date, when it's
-// one day, and its package stay what was agreed: the answers are saved whole,
-// and the project says its own. Except a package that makes it a surprise,
+// project whose answers came by themselves (`keepsBooked`), its date, when it
+// names a day (dayWritten, a range among them), and its package stay what was
+// agreed: the answers are saved whole, and the project says its own. A closed
+// one (`keepsDate`) keeps whatever date it has. Except a package that makes it
+// a surprise,
 // which is written with the answers that tell of it, so its partner is kept
 // out from that same write (isSurprise in src/lib/bundles.ts). Answers the
 // owner accepts are never kept from it.
@@ -2196,7 +2215,7 @@ type Join = {
 // On a surprise already, sent by anyone but its client signed in
 // (`keepsSurprise`), whoever sent them may be the person being proposed to,
 // who picks another package in good faith and would end it. So its package is
-// never written, nor is a date over its one day, booked or not, and the answers
+// never written, nor is a date over one that names a day, booked or not, and the answers
 // it had are read by its own package, so none goes with the one they picked. A
 // session's package is told apart from what the session really is, since a
 // booking's own names the whole bundle. Its short form opens with a guest count
@@ -2209,7 +2228,13 @@ function joinAnswers(
   sent: Sent,
   form: AnswersForm,
   at: string,
-  opts: { booking: boolean; packageName?: string; keepsBooked?: boolean; keepsSurprise?: boolean },
+  opts: {
+    booking: boolean;
+    packageName?: string;
+    keepsBooked?: boolean;
+    keepsDate?: boolean;
+    keepsSurprise?: boolean;
+  },
 ): Join {
   const stored = snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers;
   const had = hasAnswers(stored);
@@ -2227,7 +2252,7 @@ function joinAnswers(
   let merged = mergeAnswers(form, stored, sent, known);
   const asked = merged.read;
   const partnerSubmit = partnerSubmitOf(row, a.email);
-  const { keepsBooked, keepsSurprise } = opts;
+  const { keepsBooked, keepsDate, keepsSurprise } = opts;
   const carried = keepsSurprise && isBlank(row.guest_count) && isBlankAnswer(stored.guestCount) ? ["guestCount"] : [];
   // One the merge left out, since another answer hides its question, says
   // nothing of the project.
@@ -2246,10 +2271,13 @@ function joinAnswers(
   };
   const picked = merged.counted.includes("package") ? sent.answers.package : undefined;
   const wrote = { eventDate: synced.event_date, package: keepsSurprise ? picked : synced.package };
+  const agreed = keepsBooked || keepsSurprise;
   const apart =
-    keepsBooked || keepsSurprise
+    agreed || keepsDate
       ? detailsApart(wrote, own, { justCame: true }).filter((d) =>
-          d.id === "eventDate" ? !!eventDay(row.event_date) : keepsSurprise || !namesSurprise(d.wrote),
+          d.id === "eventDate"
+            ? keepsDate || !!dayWritten(row.event_date)
+            : keepsSurprise || (keepsBooked && !namesSurprise(d.wrote)),
         )
       : [];
   const standing = new Set<DetailApart["id"]>([...apart.map((d) => d.id), ...(keepsSurprise ? ["package" as const] : [])]);
@@ -2287,6 +2315,13 @@ function joinAnswers(
 function dateGiven(row: QRow, written: Record<string, unknown>): { dateSet?: string } {
   const date = written.event_date;
   return typeof date === "string" && !sameDetail(row, "event_date", date) ? { dateSet: date } : {};
+}
+
+// The date answers that were all there already give the project, when it's the
+// one the project has: what the send that put it there would have said.
+function dateThere(row: QRow, a: AnswersIn): { dateSet?: string } {
+  const date = snapshotAnswers(a.answersJson).eventDate;
+  return typeof date === "string" && date.trim() && sameDetail(row, "event_date", date) ? { dateSet: date.trim() } : {};
 }
 
 // Writes joined answers, only while the row is still as it was read: a filter
@@ -2338,8 +2373,10 @@ const BLANK_SNAPSHOT = 'questionnaire_snapshot.is.null,questionnaire_snapshot.eq
 // still being blank: the snapshot, each synced field only where it's empty,
 // and the blank fields. The status stays. The plan PDF is listed, since
 // these are its first answers. Says whether it gave the project its date.
-// Null, with nothing written, when answers arrived meanwhile.
-async function fillAnswers(row: QRow, a: AnswersIn): Promise<{ dateSet?: string } | null> {
+// Null, with nothing written, when answers arrived meanwhile. A PDF that
+// couldn't be listed is reported as that and is the caller's to delete
+// (`unlistedPdf`): the answers are on the project either way.
+async function fillAnswers(row: QRow, a: AnswersIn): Promise<{ dateSet?: string; unlistedPdf?: string } | null> {
   const partnerSubmit = partnerSubmitOf(row, a.email);
   const ts = nowIso();
   const patch: Record<string, unknown> = {
@@ -2354,8 +2391,13 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<{ dateSet?: string 
   const { data, error } = await db().from(TABLE).update(patch).eq("id", row.id).or(BLANK_SNAPSHOT).select("id");
   if (error) throw error;
   if (!data?.length) return null;
-  await listPlanPdf(row.id, a.pdf);
-  return dateGiven(row, patch);
+  return { ...dateGiven(row, patch), ...(await listFirstPlan(row.id, a.pdf)) };
+}
+
+// Lists the plan PDF of a project's first answers, once they're saved.
+async function listFirstPlan(id: string, pdf: AnswersIn["pdf"]): Promise<{ unlistedPdf?: string }> {
+  const listed = await onceWritten("questionnaire", "list-pdf", () => listPlanPdf(id, pdf));
+  return pdf && !listed ? { unlistedPdf: pdf.url } : {};
 }
 
 // Attach a questionnaire submission to its project (creating one when the
@@ -2464,9 +2506,17 @@ export async function attachQuestionnaire(input: {
       .single();
     if (error) throw error;
     const id = data.id as string;
-    await listPlanPdf(id, pdf);
+    const unlisted = await listFirstPlan(id, pdf);
     const trusted = trustOn({ id, email }, false, email, trust);
-    return { id, outcome: "applied", created: true, ...(trusted ? { trusted } : {}), others, ...dateGiven({ id }, synced) };
+    return {
+      id,
+      outcome: "applied",
+      created: true,
+      ...(trusted ? { trusted } : {}),
+      others,
+      ...dateGiven({ id }, synced),
+      ...unlisted,
+    };
   }
 
   const id = existing.id;
@@ -2495,7 +2545,7 @@ export async function attachQuestionnaire(input: {
   // Its partner is still on it until they're accepted.
   const warns = tellsSurprise && !isBlank(existing.partner_email) ? { tellsSurprise: true as const } : {};
   const same = await sameAnswersOn([id], answers);
-  if (same) return { id, created: false, others, ...kept, ...warns, ...thereAlready(same, answers) };
+  if (same) return { id, created: false, others, ...kept, ...warns, ...thereAlready(same, answers, existing) };
   const { replacedPdf } = await holdAnswers(id, {
     snapshot: answersJson,
     service,
@@ -2525,7 +2575,7 @@ type Coming = Pick<
 // (answersProblem in src/lib/form-body.ts).
 //
 // Everything is written at once, while the row is still as it was read, and
-// anything written meanwhile is read and joined again, up to JOIN_TRIES times:
+// anything written meanwhile is read and joined again (anotherTry):
 // the checks and the plan PDF go by the answers as they'll stand. A set held
 // for review for the same questionnaire loses what these answered in that same
 // write (leftOfHeld), so none of it is ever out of the project, and an Accept
@@ -2571,7 +2621,7 @@ async function applyTrusted(
   const posted = on.named ? sent.booking : undefined;
   const byClient = !!signedInOn({ email: landed.email }, coming.trust);
   const sessionPackage = on.booking ? (posted ? posted.package : await coming.sessionPackage(landed.id)) : undefined;
-  for (let attempt = 0; attempt < JOIN_TRIES; attempt++) {
+  for (let tried = 0; await anotherTry(tried); tried++) {
     const read = await readProjectRow<JoinRow>(landed.id, joinProjection);
     if (!read) throw new Error("The project the answers go to wasn't found.");
     const row: JoinRow = { ...read, partner_email: landed.partner_email };
@@ -2581,6 +2631,7 @@ async function applyTrusted(
       booking: on.booking,
       packageName: on.booking ? sessionPackage : (row.package ?? undefined),
       keepsBooked: await coming.booked(row),
+      keepsDate: isClosed(row.status ?? undefined),
       keepsSurprise,
     });
     const { had, merged } = join;
@@ -2629,6 +2680,7 @@ async function applyTrusted(
     // it opens without the answer the first send cleared.
     const cleared = (opened && changed ? changed : []).filter((id) => isBlankAnswer(answers[id]));
     const details = join.details && !stale;
+    const repeat = had && !merged.changes.length && !details && merged.counted.length + cleared.length > 0;
     return {
       id: row.id,
       outcome: "applied",
@@ -2643,7 +2695,7 @@ async function applyTrusted(
                 changes: merged.changes,
                 cleared,
                 details,
-                repeat: !merged.changes.length && !details && merged.counted.length + cleared.length > 0,
+                repeat,
               },
             }
           : {}),
@@ -2653,7 +2705,7 @@ async function applyTrusted(
       ...(replaced.length ? { replaced } : {}),
       ...(unapplied.length ? { unapplied } : {}),
       ...(kept.length ? { kept } : {}),
-      ...(join.dateSet && !stale ? { dateSet: join.dateSet } : {}),
+      ...(repeat ? dateThere(row, a) : join.dateSet && !stale ? { dateSet: join.dateSet } : {}),
       ...(pdf && !listed ? { unlistedPdf: pdf.url } : {}),
       ...(mayTell ? { mayTell } : {}),
     };
@@ -2757,14 +2809,15 @@ async function sameAnswersOn(
   }
 }
 
-// What a capture answers for answers that were there already: nothing
-// written, and their plan PDF listed nowhere.
+// What a capture answers for answers that were there already, on `row` or held
+// there: nothing written, and their plan PDF listed nowhere.
 function thereAlready(
   same: AnswersThere,
   a: AnswersIn,
-): Pick<QuestionnaireCapture, "outcome" | "waiting" | "otherWaiting" | "unlistedPdf"> {
+  row: QRow,
+): Pick<QuestionnaireCapture, "outcome" | "waiting" | "otherWaiting" | "unlistedPdf" | "dateSet"> {
   return {
-    ...(same.waiting ? { outcome: "held", waiting: true } : { outcome: "already" }),
+    ...(same.waiting ? { outcome: "held", waiting: true } : { outcome: "already", ...dateThere(row, a) }),
     ...(same.otherWaiting ? { otherWaiting: true } : {}),
     ...(a.pdf ? { unlistedPdf: a.pdf.url } : {}),
   };
@@ -2833,11 +2886,12 @@ async function attachOnBooking(
   // This session first, then the rest in session order.
   const rest = (sessions?.same ?? []).map((s) => s.id).filter((id) => id !== landing.id);
   const same = await sameAnswersOn([landing.id, ...rest], answers);
-  // The details the session they're on or held on keeps.
-  const keptOn = (id: string) => {
+  // The session they're on or held on, and the details it keeps.
+  const rowOn = (id: string): QRow => {
     const session = id === landing.id ? undefined : sessions?.same.find((s) => s.id === id);
-    return keptBeside(session ? joinRowOf(session) : landing, coming, true);
+    return session ? joinRowOf(session) : landing;
   };
+  const keptOn = (id: string) => keptBeside(rowOn(id), coming, true);
   const already = async (found: AnswersThere): Promise<QuestionnaireCapture> => {
     const session = sessions?.same.find((s) => s.id === found.id);
     const name = sessions?.names.get(found.id) ?? (session && sessionName(session));
@@ -2848,7 +2902,7 @@ async function attachOnBooking(
       ...tag,
       ...(name ? { session: { id: found.id, name } } : {}),
       ...(await keptOn(found.id)),
-      ...thereAlready(found, answers),
+      ...thereAlready(found, answers, rowOn(found.id)),
     };
   };
   if (same && !same.waiting) return { ...(await already(same)), ...(trusted ? { trusted } : {}) };
@@ -3139,7 +3193,7 @@ async function writeAcceptedAnswers(
   const service = a.service ?? null;
   const form = using.formFor(service, booking) ?? NO_FORM;
   const sessionPackage = booking ? await using.sessionPackage(id) : undefined;
-  for (let attempt = 0; attempt < JOIN_TRIES; attempt++) {
+  for (let tried = 0; await anotherTry(tried); tried++) {
     const row = await readProjectRow<JoinRow>(id, joinProjection);
     if (!row) throw new Error("The project the held answers go to wasn't found.");
     if ((row.questionnaire_snapshot ?? null) !== before) return null;
@@ -3174,7 +3228,9 @@ function acceptedAnswers(held: HeldAnswers): AnswersIn {
 // to planning and a plan PDF is listed, on the project that took the answers.
 // On one that had none it's the set's own. On one that had some that PDF
 // leaves theirs out, so it's drawn again from them all, and the set's own is
-// the caller's to delete, as is a new one that couldn't be listed (`drop`).
+// the caller's to delete, as is a new one that couldn't be listed (`drop`). A
+// set that changed nothing draws none when the one there is as new as the
+// answers, as the couple's own send doesn't.
 // `withoutPlan` says the project has no plan PDF of the answers it has now.
 async function afterAccept(
   { row, join }: { row: JoinRow; join: Join },
@@ -3188,6 +3244,8 @@ async function afterAccept(
     return {};
   }
   const drop = a.pdf ? [a.pdf.url] : [];
+  const label = a.service ? planPdfFor(a.service)?.label : undefined;
+  if (label && !join.changes && planListed(row, label)) return drop.length ? { drop } : {};
   let pdf: PlanEntry | undefined;
   await step("draw-pdf", async () => {
     pdf = a.service ? await drawPlan(a.service, join.merged.read) : undefined;
@@ -3527,7 +3585,7 @@ export async function advanceStatus(
 ): Promise<boolean> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return false;
   // Read again if the status moved between the read and the write.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let tried = 0; await anotherTry(tried); tried++) {
     const status = await currentStatus(id);
     if (status === null) return false;
     if (CLIENT_STATUS_TERMINAL.includes(status as ClientStatus)) return false;
@@ -3548,7 +3606,8 @@ async function currentStatus(id: string): Promise<string | undefined | null> {
 // Move a project from the status it was read as to another, adding the move
 // to its activity log, in one statement (set_status in supabase/schema.sql),
 // so a note added at the same moment isn't lost. `close` also clears the
-// follow-up and the hold. False when the status changed since it was read.
+// follow-up and the hold, whose day is kept first (keepHoldDay). False when the
+// status changed since it was read.
 async function moveStatus(
   id: string,
   from: string | undefined,
@@ -3556,6 +3615,7 @@ async function moveStatus(
   note: string | undefined,
   close = false,
 ): Promise<boolean> {
+  if (close) await keepHoldDay(id);
   const { data, error } = await db().rpc("set_status", {
     p_id: id,
     p_from: from ?? null,
@@ -3565,6 +3625,25 @@ async function moveStatus(
   });
   if (error) throw error;
   return data === true;
+}
+
+// Keeps the last day of a project's date hold as closing clears it, for the
+// quote follow-up of a lead that's reopened (heldBefore in project-state.ts):
+// a mark under the hold's own key, holding the day it closed. That's never later
+// than today, so it hides nothing, and one he made there himself stays. The
+// project closes all the same when it can't be kept (reported at warning).
+async function keepHoldDay(id: string): Promise<void> {
+  if (!termsGroup.present || !todayGroup.present) return;
+  try {
+    const row = await readProjectRow<{ hold_until?: string | null; today_dismissed?: Record<string, string> | null }>(
+      id,
+      () => "hold_until, today_dismissed",
+    );
+    const key = row?.hold_until ? holdKey(row.hold_until) : undefined;
+    if (key && !row?.today_dismissed?.[key]) await dismissToday(id, key, studioToday());
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "clients", stage: "hold-day" }, level: "warning" });
+  }
 }
 
 // A closed project (archived, lost or declined) has nothing left to follow up
@@ -3582,7 +3661,7 @@ export async function closeProject(
 ): Promise<boolean> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return false;
   if (!CLIENT_STATUS_TERMINAL.includes(status)) return false;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let tried = 0; await anotherTry(tried); tried++) {
     const from = await currentStatus(id);
     if (from === null || from === status) return false;
     if (await moveStatus(id, from, status, note, true)) return true;
@@ -4328,7 +4407,7 @@ export async function updateClientAdmin(
     if (!data?.length && (await bundleMoved(id, emailGuard))) return { joined: true };
   }
   if (status !== undefined) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let tried = 0; await anotherTry(tried); tried++) {
       const from = await currentStatus(id);
       if (from === null || from === status) return { joined: false };
       if (await moveStatus(id, from, status, "Updated by admin", closes(from, status))) return { joined: false };
@@ -4420,12 +4499,14 @@ export async function countBookingMembers(bookingId: string): Promise<number> {
 
 // What the surprise rule reads of a project (isSurprise in
 // src/lib/bundles.ts), for those with these ids, or holding one of these
-// `bundle_id`s. Never shown to anyone.
+// `bundle_id`s. Never shown to anyone. With a `signal` the read is a request of
+// its own (surprisesAmong in bookings-store.ts).
 export type SurpriseRow = SurpriseSession & { bundleId?: string | null };
 
 export async function listSurpriseRows(
   column: "id" | "bundle_id",
   values: readonly string[],
+  signal?: AbortSignal,
 ): Promise<SurpriseRow[]> {
   const wanted = [...new Set(values.filter(isRecordId))];
   if (!isClientsStoreConfigured() || !wanted.length || (column === "bundle_id" && !bundleGroup.present)) return [];
@@ -4435,7 +4516,10 @@ export async function listSurpriseRows(
       (bundleGroup.present ? ", bundleId:bundle_id" : "") +
       cols(projectNameGroup) +
       cols(includedGroup),
-    (sel) => db().from(TABLE).select(sel).in(column, wanted),
+    (sel) => {
+      const read = db().from(TABLE).select(sel).in(column, wanted);
+      return signal ? read.abortSignal(signal) : read;
+    },
   );
   if (error) throw error;
   return rowsOf<SurpriseRow>(data);

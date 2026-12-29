@@ -52,6 +52,16 @@ test("a name the earlier list doesn't have keeps today's price, and one whose pr
   expect(earlierPrices(unknown)).toBe(unknown);
 });
 
+test("a package whose coverage line changed with its price shows the earlier one beside the earlier price", () => {
+  const coverage = (at: string, name: string) => packageOf(pricesFor(service("weddings"), at), name).duration;
+  expect(coverage(FIRST_MOMENT, "Mini")).toBe("Ceremony + portraits + newlywed shots (up to 90 minutes)");
+  expect(coverage(LATE_EVE, "Mini")).toBe("Ceremony + portraits + newlywed shots");
+  expect(coverage(FIRST_MOMENT, "Essentials")).toBe("Prep, ceremony, key reception events (up to 6 hours)");
+  expect(coverage(LATE_EVE, "Essentials")).toBe("Prep, ceremony, key reception events");
+  // One that kept its line has it at either price.
+  expect(coverage(LATE_EVE, "Silver")).toBe(coverage(FIRST_MOMENT, "Silver"));
+});
+
 test("a couple who booked before the packages changed keep what theirs included", () => {
   const listOf = (at: string, name: string) => packageOf(pricesFor(service("weddings"), at), name).inclusions;
   expect(listOf(LATE_EVE, "Premium")).toContain("Album or engagement session (your choice)");

@@ -11,10 +11,13 @@ import type { GuideRow } from "@/lib/service-guides";
 export default function PlanningMore({
   rows,
   note,
+  services,
   className,
 }: {
   rows: GuideRow[];
   note?: string;
+  // Every service on the site, for the links typed into the note.
+  services: readonly { slug: string }[];
   className: string;
 }) {
   if (rows.length === 0 && !note) return null;
@@ -29,7 +32,7 @@ export default function PlanningMore({
         >
           {rows.map(({ question, line, label, href, here }) => (
             <li key={question} className="border-t border-border pt-4 wrap-break-word">
-              <h3 className="text-[17px] font-semibold">{question}</h3>
+              <h3 className="text-[1.0625rem] font-semibold">{question}</h3>
               <p className="mt-1.5 max-w-[34em] text-foreground/80">{line}</p>
               {here ? (
                 <InPageLink href={href as `#${string}`} className={goldLink}>
@@ -44,7 +47,7 @@ export default function PlanningMore({
           ))}
         </ul>
       ) : (
-        <p className="mt-5 max-w-[44em] border-t border-border pt-4 text-foreground/80">{renderInline(note!)}</p>
+        <p className="mt-5 max-w-[44em] border-t border-border pt-4 text-foreground/80">{renderInline(note!, services)}</p>
       )}
     </section>
   );

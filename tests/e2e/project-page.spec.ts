@@ -67,7 +67,7 @@ const ctx = (over: Partial<NextStepContext> = {}): NextStepContext => ({
   ...over,
 });
 const next = (p: Partial<NextStepProject>, c = ctx()) =>
-  ownerNextStep({ id: "p", email: "client@example.com", clientName: "Avery Example", ...p }, c);
+  ownerNextStep({ id: "p", email: "client@example.com", clientName: "Avery Example", serviceType: "weddings", ...p }, c);
 const compose = (template: string) => `/admin/projects/p?compose=${template}#compose`;
 const tab = (name: string) => `/admin/projects/p?tab=${name}`;
 // Templates sent, each "<id>" (on November 1) or "<id>@<day>".
@@ -1098,7 +1098,7 @@ test("the header says who else is on the date on every tab, each a link, with th
   };
   await patchProject(p.id, { status: "lost" });
   await nothing();
-  const past = shiftDay(day, { days: -4000 });
+  const past = shiftDay(day, { days: -20_000 });
   await patchProject(p.id, { status: "in-conversation", event_date: past });
   await patchProject(other.id, { status: "booked", event_date: past });
   await nothing();
@@ -1579,6 +1579,31 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
   await reads({}, ["highlight-film"], [photos[0], "Highlight film added: done", ...photos.slice(1)]);
 });
 
+test("details: a service Studio no longer has is listed by its title, never its slug, and stays when something else is saved", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "service gone");
+  // One added in Studio and taken out since, with a package of its own.
+  await patchProject(p.id, { service_type: "vineyard-weekends", package: "Harvest Table" });
+  await page.goto(`${p.page}?tab=details`);
+  const service = page.locator("#a-service");
+  const shown = () => service.evaluate((box: HTMLSelectElement) => box.selectedOptions[0]?.textContent);
+  expect(await shown()).toBe("Vineyard Weekends");
+  await expect(page.locator("#a-package")).toHaveValue("Harvest Table");
+  await expect(page.getByRole("main")).not.toContainText("vineyard-weekends");
+  // It can be left and gone back to.
+  await service.selectOption({ label: "Weddings" });
+  await service.selectOption({ label: "Vineyard Weekends" });
+  await page.locator("#a-package").selectOption("");
+  await page.locator("#a-name").fill("Avery Lane");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(async () => (await readProject(p.id, "client_name")).client_name).toBe("Avery Lane");
+  expect(await readProject(p.id, "service_type")).toEqual({ service_type: "vineyard-weekends" });
+  expect(await shown()).toBe("Vineyard Weekends");
+});
+
 test("overview: where their answers name another date or package than the project, a line says so until the two agree or it closes", async ({
   adminRequest,
   adminPage: page,
@@ -1613,6 +1638,30 @@ test("overview: where their answers name another date or package than the projec
   // A closed project has nothing left to settle.
   await shows({ event_date: day, package: "Premium" }, { date: 1, pkg: 1 });
   await shows({ status: "archived" }, { date: 0, pkg: 0 });
+
+  // Dismissed where the project is right, each goes alone and stays gone, until
+  // either of the two it was about changes.
+  await shows({ status: "booked" }, { date: 1, pkg: 1 });
+  const dismiss = (line: typeof date) => line.locator("xpath=following-sibling::button[.='Dismiss']");
+  await expect(dismiss(date)).toHaveAccessibleDescription(/for the date/);
+  // From the keyboard, the focus goes on to the next line's Dismiss, and to
+  // what was done once no line is left.
+  await dismiss(date).press("Enter");
+  const dismissed = page.getByRole("status").filter({ hasText: "Dismissed. It comes back if either one changes." });
+  await expect(dismissed).toBeVisible();
+  await expect(date).toHaveCount(0);
+  await expect(pkg).toHaveCount(1);
+  await expect(dismiss(pkg)).toBeFocused();
+  await dismiss(pkg).press("Enter");
+  await expect(pkg).toHaveCount(0);
+  await expect(page.locator("#apart-status").filter({ has: dismissed })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  await shows({ status: "planning" }, { date: 0, pkg: 0 });
+  await shows({ package: "Silver" }, { date: 0, pkg: 0 });
+  await expect(page.getByText("They wrote Essentials for the package. The project still says Silver.", { exact: true })).toBeVisible();
+  const later = shiftDay(day, { days: 5 });
+  await shows({ questionnaire_snapshot: JSON.stringify({ fullName: p.name, eventDate: later, package: "Essentials" }) }, { date: 0, pkg: 0 });
+  await expect(page.getByText(`They wrote ${formatHumanDate(later)} for the date.`)).toBeVisible();
 });
 
 // Questionnaire answers that came without the project's link onto a project
@@ -2072,6 +2121,29 @@ test("compose: the questionnaire reminder says when there's nothing to remind th
   const without = await newProject(adminRequest, "reminder none", { serviceType: "real-estate" });
   await reminder(without.page);
   await expect(warnings.getByRole("listitem")).toHaveText(["This service has no questionnaire."]);
+});
+
+test("compose: a kickoff left unsent says the answers are in once they come back, while it still asks for them", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "kickoff unsent");
+  await patchProject(p.id, { status: "contract-signed", event_date: shiftDay(studioToday(), { days: 50 }) });
+  const warnings = page.getByRole("list", { name: "Before you send" });
+  const tab = (name: string) => page.getByRole("navigation", { name: "Project" }).getByRole("link", { name });
+  await page.goto(`${p.page}?compose=planning-kickoff#compose`);
+  await appendRich(await emailBody(page), "One more thing, from me.");
+  await expect(warnings).toHaveCount(0);
+
+  // They come back while the page stays open.
+  await tab("Overview").click();
+  await expect(page).not.toHaveURL(/tab=messages|compose=/);
+  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
+  await tab("Messages").click();
+  const body = await emailBody(page);
+  await expect.poll(() => richText(body)).toContain("One more thing, from me.");
+  await expect(warnings.getByRole("listitem")).toHaveText(["Their answers are already in, and this email still asks for them."]);
 });
 
 test("status: moving a closed project to another closed status asks before clearing its follow-up", async ({
@@ -3171,6 +3243,13 @@ test("details: an add-on is picked from the service's list or written, needs a n
   const rows = card.getByRole("listitem");
   await expect(card.getByText("The client sees these with their price. Bill them on an invoice.")).toBeVisible();
   await expect(rows).toHaveCount(0);
+  // With none the card has nothing to print but its title.
+  const onPaper = async (shows: boolean) => {
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("heading", { name: "Add-ons", exact: true })).toBeVisible({ visible: shows });
+    await page.emulateMedia({ media: "screen" });
+  };
+  await onPaper(false);
 
   // The service's own add-ons, by name and price, then one of his own.
   const options = await list.getByRole("option").allTextContents();
@@ -3187,6 +3266,7 @@ test("details: an add-on is picked from the service's list or written, needs a n
   await expect(card.getByText("Added.")).toBeVisible();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(`${listedName} · $123 as agreed`);
+  await onPaper(true);
   await expect(name).toHaveValue("");
   await expect(price).toHaveValue("");
 

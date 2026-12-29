@@ -6,7 +6,7 @@
 
 // The title's look alone, for a part of a page whose rows have lines of their
 // own.
-export const groupTitle = "font-serif text-[27px] leading-tight text-balance wrap-break-word sm:text-[32px]";
+export const groupTitle = "font-serif title-27 leading-tight text-balance wrap-break-word sm:title-32";
 
 // The gold words' look alone, for a card that is a whole group (SessionNames).
 export const groupLabel = "text-sm uppercase tracking-[0.12em] text-accent-text";
@@ -18,7 +18,7 @@ export default function GroupDivider({ label, title, note }: { label: string; ti
         <p className={groupLabel}>{label}</p>
         <h2 className={`mt-1.5 ${groupTitle}`}>{title}</h2>
       </div>
-      {note && <p className="max-w-[27em] text-[15px] text-muted">{note}</p>}
+      {note && <p className="max-w-[27em] text-[0.9375rem] text-muted">{note}</p>}
     </div>
   );
 }

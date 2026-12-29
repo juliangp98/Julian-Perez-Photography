@@ -15,7 +15,7 @@ export type Crumb = { label: string; href?: string };
 export default function Breadcrumb({ crumbs }: { crumbs: Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb" className="-mt-5 mb-1 sm:-mt-7 sm:mb-3">
-      <ol className="flex flex-wrap items-baseline gap-x-2.5 text-[15px] text-muted">
+      <ol className="flex flex-wrap items-baseline gap-x-2.5 text-[0.9375rem] text-muted">
         {crumbs.map(({ label, href }, i) => (
           <li key={i} className="flex min-w-0 items-baseline gap-x-2.5">
             {i > 0 && <span aria-hidden>/</span>}

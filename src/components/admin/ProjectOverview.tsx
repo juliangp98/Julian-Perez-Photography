@@ -1,7 +1,7 @@
 // The project page's Overview tab: what matters at the stage the project is
 // in, in two columns. At the left, first, what waits for him: answers held for
 // review, and what the client's answers say otherwise than the project
-// (`differs`), until the two agree. Then a lead has its inquiry with the
+// (`differs`), until the two agree or he dismisses it. Then a lead has its inquiry with the
 // assessment, the latest message, and any answers; a booked project and one
 // after the shoot have the latest message, the plan, the shoot plan with its prep
 // brief ("Before the shoot", which a lead has last), and the questionnaire, with
@@ -33,6 +33,7 @@ import { Fact, Facts } from "@/components/ui/Facts";
 import Panel from "@/components/ui/Panel";
 import RichText from "@/components/ui/RichText";
 import { textLink } from "@/components/ui/tab-look";
+import AnswersApart, { type ApartLine } from "@/components/admin/AnswersApart";
 import BeforeShoot from "@/components/admin/BeforeShoot";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
@@ -42,7 +43,7 @@ import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
 import { bundleNamed } from "@/lib/bundles";
-import { DELIVERIES, emailedDeliveries, owes } from "@/lib/deliveries";
+import { DELIVERIES, emailedDeliveries, hasTimeline, owes } from "@/lib/deliveries";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
 import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
@@ -145,8 +146,9 @@ export default function ProjectOverview({
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
   // A line for the date and the package where their answers and the project
-  // name different ones (apartLines in src/lib/details-apart.ts).
-  differs?: string[];
+  // name different ones (apartLines in src/lib/details-apart.ts), less any he
+  // has dismissed.
+  differs?: ApartLine[];
   // The booking, on one of its sessions.
   booking?: BookingStepContext;
   // The status and the follow-up, as controls.
@@ -179,7 +181,7 @@ export default function ProjectOverview({
         {(ai || triage.saved) && (
           <Panel>
             <h3 className="font-serif text-xl">Assessment</h3>
-            <p className="mt-1 mb-4 text-[15px] text-muted">
+            <p className="mt-1 mb-4 text-[0.9375rem] text-muted">
               Fit, urgency and key details from the inquiry, with a link to draft the reply in Compose.
             </p>
             <InquiryTriage
@@ -219,19 +221,13 @@ export default function ProjectOverview({
     </AreaPart>
   );
 
-  // Held answers and what the answers say otherwise, over everything else. Held
-  // answers' line after Accept or Discard outlives the set it was about, so the
-  // part is there with or without one.
+  // Held answers and what the answers say otherwise, over everything else. The
+  // line after Accept, Discard or Dismiss outlives what it was about, so the
+  // part is there with or without any.
   const waiting = (
     <div className={`space-y-4 ${SAYS_SOMETHING}`}>
       <HeldAnswers projectId={record.id} held={held} />
-      {record.questionnaireSnapshot && differs.length > 0 && (
-        <div className="space-y-1">
-          {differs.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
-      )}
+      <AnswersApart projectId={record.id} lines={differs} />
     </div>
   );
 
@@ -326,7 +322,7 @@ export default function ProjectOverview({
 
   const earlier = (inquiry || bundleLine || hasSummary) && (
     <details>
-      <summary className="cursor-pointer py-3 text-[15px] text-muted hover:text-foreground">
+      <summary className="cursor-pointer py-3 text-[0.9375rem] text-muted hover:text-foreground">
         Earlier: the inquiry and the call
       </summary>
       <div className="mt-4 space-y-9">
@@ -359,7 +355,9 @@ export default function ProjectOverview({
           done: !!eventDay(record.eventDate),
           detail: formatEventDate(record.eventDate) || undefined,
         },
-        { label: "Timeline details sent", done: sent.has("timeline-details") },
+        ...(hasTimeline(record.serviceType) || own("timeline") || sent.has("timeline-details")
+          ? [{ label: "Timeline details sent", done: sent.has("timeline-details") }]
+          : []),
       ]
       : [
         ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),

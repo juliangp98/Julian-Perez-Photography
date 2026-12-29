@@ -3,7 +3,7 @@
 // Sanity, which the suite has none of. An answer is kept and given again, as
 // Next keeps one, so what a page reads two hours later is what was kept.
 // Prints what each read found, by slug, how long each read of a post's address
-// may be kept, and the pages the sitemap gives a date. Run with node --import
+// and of the journal's list may be kept, and the pages the sitemap gives a date. Run with node --import
 // tsx.
 
 async function main() {
@@ -42,9 +42,14 @@ async function main() {
     }
     return { found, kept };
   };
+  const list = async () => {
+    lives = [];
+    const slugs = (await queries.getAllPosts()).map((p) => p.slug);
+    return { slugs, lives: [...lives] };
+  };
   const now = await open();
+  const journal = [await list()];
   const lists = {
-    listed: (await queries.getAllPosts()).map((p) => p.slug),
     addresses: (await queries.getPostSlugs()).map((p) => [p.slug, p.publishedAt]),
     featured: (await queries.getFeaturedPostFromSanity())?.slug ?? null,
     related: (await queries.getRelatedPosts("another")).map((p) => p.slug),
@@ -53,7 +58,8 @@ async function main() {
   const clock = Date.now;
   Date.now = () => clock() + 2 * 3_600_000;
   const later = await open();
-  process.stdout.write(JSON.stringify({ now, later, ...lists }));
+  journal.push(await list());
+  process.stdout.write(JSON.stringify({ now, later, journal, ...lists }));
 }
 
 void main();

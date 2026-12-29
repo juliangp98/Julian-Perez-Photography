@@ -20,7 +20,7 @@ import { serviceNoun } from "@/lib/project-name";
 // client" (`preview`), or a second photographer's (`shared`).
 export function ViewerBanner({ kind }: { kind: "preview" | "shared" }) {
   return (
-    <p className="mt-1 mb-5 rounded-md bg-border/50 px-4.5 py-3 text-[15px]">
+    <p className="mt-1 mb-5 rounded-md bg-border/50 px-4.5 py-3 text-[0.9375rem]">
       {kind === "preview" ? (
         <>
           <span className="font-medium">Viewing as the client.</span> This is their page, read-only. Nothing here
@@ -84,7 +84,7 @@ export function NextStepCard({
       <Panel tone={leads ? "next" : "default"} size="roomy" className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
         <div className="min-w-0 flex-[1_1_16rem] sm:flex-[1_1_26rem]">
           <Label>Your next step</Label>
-          <Title className="mt-1 font-serif text-2xl leading-tight text-balance wrap-break-word sm:text-[27px]">{step.title}</Title>
+          <Title className="mt-1 font-serif title-24 leading-tight text-balance wrap-break-word sm:title-27">{step.title}</Title>
           {step.detail && <p className="mt-1.5 text-pretty text-muted">{step.detail}</p>}
         </div>
         {(action || secondary) && (
@@ -142,4 +142,4 @@ export default function ProjectProgress({
 }
 
 // The title of a session's section on a booking's page: 34px, and 28 on a phone.
-export const sessionTitle = "font-serif text-[28px] leading-tight text-balance wrap-break-word sm:text-[34px]";
+export const sessionTitle = "font-serif title-28 leading-tight text-balance wrap-break-word sm:title-34";

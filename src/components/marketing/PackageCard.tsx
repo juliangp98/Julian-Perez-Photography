@@ -48,17 +48,17 @@ export default function PackageCard({
   // One element with its spaces in it, so the whole price is copied and read out
   // as it was typed.
   const price = (
-    <div data-price className="mt-3.5 font-serif text-4xl leading-[1.3]">
+    <div data-price className="mt-3.5 font-serif title-36 leading-[1.3]">
       {before && (
         <>
-          <span className="font-sans text-[15px] text-muted">{before}</span>{" "}
+          <span className="font-sans text-[0.9375rem] text-muted">{before}</span>{" "}
         </>
       )}
       {amount}
       {after && (
         <>
           {" "}
-          <span className="block font-sans text-[15px] leading-normal text-muted">{after}</span>
+          <span className="block font-sans text-[0.9375rem] leading-normal text-muted">{after}</span>
         </>
       )}
     </div>
@@ -72,12 +72,12 @@ export default function PackageCard({
       tabIndex={id ? -1 : undefined}
       className={`row-span-5 mb-5 grid lands grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word outline-offset-4 outline-accent focus-visible:outline-2 ${
         pkg.featured
-          ? "border-2 border-accent p-[27px] shadow-md shadow-send/8"
-          : "border border-border p-7"
+          ? "border-2 border-accent p-[calc(1.75rem-1px)] enlarged:p-[calc(1rem-1px)] shadow-md shadow-send/8"
+          : "border border-border p-7 enlarged:p-4"
       }`}
     >
       <div className="row-start-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="min-w-0 font-serif text-[25px] leading-tight">{pkg.name}</h3>
+        <h3 className="min-w-0 font-serif title-25 leading-tight">{pkg.name}</h3>
         {pkg.featured && (
           <span className="text-sm uppercase tracking-[0.08em] text-accent-text">
             Most popular
@@ -104,11 +104,11 @@ export default function PackageCard({
           </div>
         )}
         {pkg.duration && (
-          <div className="mt-1 text-[15px] text-muted">{pkg.duration}</div>
+          <div className="mt-1 text-[0.9375rem] text-muted">{pkg.duration}</div>
         )}
         {/* Who films, on the film tiers. A photo package leaves it unset. */}
         {pkg.crewSize && (
-          <div className="text-[15px] text-muted">{pkg.crewSize}</div>
+          <div className="text-[0.9375rem] text-muted">{pkg.crewSize}</div>
         )}
       </div>
       {/* Safari reads a list without bullets as no list, unless it's told. The

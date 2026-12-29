@@ -31,18 +31,18 @@ export default function GlobalError({
           color: "#0e0e0e",
         }}
       >
-        <main style={{ maxWidth: "520px", padding: "40px 24px", textAlign: "center" }}>
+        <main style={{ maxWidth: "32.5rem", padding: "2.5rem 1.5rem", textAlign: "center" }}>
           <h1
             style={{
               fontFamily: "Georgia, 'Times New Roman', serif",
-              fontSize: "36px",
+              fontSize: "2.25rem",
               margin: 0,
               lineHeight: 1.2,
             }}
           >
             Something went wrong here.
           </h1>
-          <p style={{ color: "#6b6b6b", marginTop: "16px", lineHeight: 1.6 }}>
+          <p style={{ color: "#6b6b6b", marginTop: "1rem", lineHeight: 1.6 }}>
             Trying again usually fixes it. If it doesn&rsquo;t, send me a note at{" "}
             <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: "#0e0e0e" }}>
               {CONTACT_EMAIL}
@@ -52,14 +52,14 @@ export default function GlobalError({
           <button
             onClick={() => retry()}
             style={{
-              marginTop: "32px",
+              marginTop: "2rem",
               minHeight: "44px",
-              padding: "0 24px",
+              padding: "0 1.5rem",
               border: "1px solid #8a6e4b",
               borderRadius: "9999px",
               background: "transparent",
               color: "#0e0e0e",
-              fontSize: "15px",
+              fontSize: "0.9375rem",
               cursor: "pointer",
             }}
           >

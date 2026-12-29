@@ -1,9 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { bundleCatalog, studioField, type BundleId } from "../../src/lib/bundles";
+import { bundleCatalog, missingBundleLine, studioField, type BundleId } from "../../src/lib/bundles";
+import { SITE_URL } from "../../src/lib/site-settings-data";
 import { services } from "../../src/lib/services-data";
 import { UMBRELLAS } from "../../src/lib/types";
 import type { Press, PressInput, PressResult } from "./support/press-booking";
 import { runScript } from "./support/run-script";
+import type { MorningInput, MorningSent } from "./support/send-morning";
 import type { SendInput, SendResult } from "./support/send-unread";
 import type { StudioDoc } from "./support/studio-docs";
 
@@ -135,4 +137,46 @@ test("a quote sent while Studio is down says its hold couldn't be started, and i
   expect(settings).toMatchObject({ holds: 1, notMoved: [], oldPrices: true });
   // No hold was ever going to start on these.
   for (const result of [undated, none, unnamed, other]) expect(result).toMatchObject({ holds: 0, notMoved: [] });
+});
+
+test("a quote sent on a date someone else has booked starts no hold, and says that's why", async () => {
+  const docs = DOCS.map((doc) => (doc._id === "service-maternity" ? { ...doc, holdDays: 7 } : doc));
+  const event_date = "2099-06-12";
+  const booked = project(SESSION, {
+    email: "sam@example.com",
+    client_name: "Sam Lee",
+    service_type: "weddings",
+    status: "booked",
+    event_date,
+  });
+  const lead = project(LEAD, { event_date });
+  const [open, taken] = await runScript<SendResult[]>("send-unread", {
+    docs,
+    sends: [
+      { project: lead, template: "proposal" },
+      { project: lead, others: [booked], template: "proposal" },
+    ],
+  } satisfies SendInput);
+  expect(open).toEqual({ holds: 1, notMoved: [], oldPrices: false });
+  expect(taken).toEqual({ holds: 0, notMoved: [], noHold: true, oldPrices: false });
+});
+
+test("a package renamed in Studio is told in the morning email, on a day with nothing else to do, and never once it's right", async () => {
+  const morning = (docs: StudioDoc[]) => runScript<MorningSent>("send-morning", { docs } satisfies MorningInput);
+  // Studio's words and the code's prices, which agree.
+  const right = DOCS.map((doc) => (doc._id === "siteSettings" ? { ...doc, bundles: undefined } : doc));
+  expect(await morning(right)).toEqual({ result: "nothing-to-do", emails: [] });
+  const renamed = services.map((s) =>
+    s.slug === "maternity"
+      ? { ...s, packages: s.packages?.map((p) => (p.name === "Signature" ? { ...p, name: "Classic" } : p)) }
+      : s,
+  );
+  const docs = right.map((doc) => (doc._id === "service-maternity" ? { ...doc, packages: renamed.find((s) => s.slug === "maternity")!.packages } : doc));
+  const { result, emails } = await morning(docs);
+  expect(result).toBe("sent");
+  expect(emails).toHaveLength(1);
+  expect(emails[0].subject).toMatch(/: 1 thing needs you$/);
+  const lines = bundleCatalog(renamed).missing.map(missingBundleLine);
+  expect(lines.length).toBeGreaterThan(0);
+  expect(emails[0].text).toContain(`Bundles to check\n${lines.join(" ")}\nOpen Collections: ${SITE_URL}/admin/content?tab=collections`);
 });

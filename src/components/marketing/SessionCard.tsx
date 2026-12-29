@@ -1,5 +1,6 @@
 import Image, { type ImageProps } from "next/image";
 import Link from "next/link";
+import FilmStill from "@/components/marketing/FilmStill";
 import { photoGrow } from "@/components/ui/photo-look";
 import type { CardPhoto } from "@/lib/session-cards";
 
@@ -52,6 +53,15 @@ export default function SessionCard({
   // Its place in the grid, and nothing else.
   className: string;
 }) {
+  const drawn = photo && {
+    sizes,
+    loading,
+    fetchPriority,
+    placeholder: photo.blurDataURL ? ("blur" as const) : ("empty" as const),
+    blurDataURL: photo.blurDataURL || undefined,
+    className: `object-cover ${photoGrow}`,
+    style: { objectPosition: photo.focus },
+  };
   return (
     <Link
       href={href}
@@ -60,27 +70,20 @@ export default function SessionCard({
       {photo && (
         // The ground shows while a photo is on its way, and if it never comes.
         <div className={`relative overflow-hidden bg-border/40 ${PHOTO[shape]}`}>
-          <Image
-            src={photo.src}
-            // The name under it says what it's of.
-            alt=""
-            fill
-            sizes={sizes}
-            loading={loading}
-            fetchPriority={fetchPriority}
-            placeholder={photo.blurDataURL ? "blur" : "empty"}
-            blurDataURL={photo.blurDataURL || undefined}
-            className={`object-cover ${photoGrow}`}
-            style={{ objectPosition: photo.focus }}
-          />
+          {/* The name under it says what it's of. */}
+          {photo.smaller ? (
+            <FilmStill src={photo.src} smaller={photo.smaller} alt="" {...drawn} />
+          ) : (
+            <Image src={photo.src} alt="" fill {...drawn} />
+          )}
         </div>
       )}
       {/* Beside a stack the photo takes all the height to spare. */}
-      <div className={`flex flex-1 flex-col p-6 wrap-break-word ${shape === "beside" ? "lg:flex-none" : ""}`}>
-        <h3 className="font-serif text-2xl leading-tight text-balance">{title}</h3>
+      <div className={`flex flex-1 flex-col p-6 enlarged:p-4 wrap-break-word ${shape === "beside" ? "lg:flex-none" : ""}`}>
+        <h3 className="font-serif title-24 leading-tight text-balance">{title}</h3>
         {line && <p className="mt-2 text-base text-muted">{line}</p>}
         {go && (
-          <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-5 text-[15px]">
+          <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-5 text-[0.9375rem]">
             <span className="font-medium text-accent-text">
               {go}{" "}
               <span
@@ -92,7 +95,7 @@ export default function SessionCard({
             </span>
             {from && (
               <span className="text-muted">
-                from <span className="font-serif text-[19px] text-foreground">{from}</span>
+                from <span className="font-serif text-[1.1875rem] text-foreground">{from}</span>
               </span>
             )}
             {note && <span className="text-muted">{note}</span>}

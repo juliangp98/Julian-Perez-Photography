@@ -819,7 +819,7 @@ export default function QuestionnaireForm({
         onChange={(e) => update("hp_company", e.target.value)}
       />
 
-      <h2 className="font-serif text-3xl">{section.title}</h2>
+      <h2 className="font-serif title-30 leading-[1.2]">{section.title}</h2>
       {section.description && (
         <p className="mt-2 text-muted max-w-2xl">{section.description}</p>
       )}

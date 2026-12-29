@@ -2,7 +2,7 @@
 // newest first.
 //
 // Server component: `getAllPosts()` reads Studio, and the answer is kept for an
-// hour or until a publish. No client-side state is needed. With no post that's
+// hour, until a publish, or until a post dated ahead is out. No client-side state is needed. With no post that's
 // out (or no Studio set up) it's a line of words, nothing links here, and search
 // engines are asked to skip it. A read that fails is never taken for that: it
 // throws, and the page stays as it was.

@@ -115,7 +115,7 @@ async function CallGuides({ service }: { service?: string }) {
   }));
   return (
     <div className="space-y-5">
-      <p className="text-[15px] text-muted">
+      <p className="text-[0.9375rem] text-muted">
         Each guide reads as it does on a project&rsquo;s Call tab, where the date check and the service&rsquo;s
         collections sit above it.
       </p>
@@ -178,7 +178,7 @@ function Emails() {
   return (
     <div className="space-y-9">
       <Voice />
-      <p className="text-[15px] leading-relaxed text-muted">
+      <p className="text-[0.9375rem] leading-relaxed text-muted">
         {
           "Every email template, grouped by stage, as Compose starts it. Tokens like {{firstName}} fill in from the project, and the [brackets] are yours to finish before it sends. A line holding only {{questionnaireNudge}}, {{paymentInstructions}}, {{whatToWear}}, {{filmNext}} or {{holdLine}} is left out when there's nothing for it: the questionnaire once it's back, how to pay while no invoice is open, what to wear for a service with no outfit tips, the full film once it's out, the hold when their date was never held or they're booked. A paragraph that ends in {{proposalUrl}}, {{galleryReviewUrl}}, {{filmReviewUrl}} or {{questionnaireAsk}} is left out the same way: with no proposal link on the project, when another delivery is part of the project, before a booking's last one, or with no questionnaire to ask for. {{dateLine}} says whether their date is open, or gives you a [bracket] when it's taken or the site can't tell. To send one, open the project and use Compose on its Messages tab."
         }
@@ -213,7 +213,7 @@ async function Collections() {
   const leftOff = guidesToCheck(services);
   return (
     <div className="space-y-6">
-      <p className="text-[15px] text-muted">
+      <p className="text-[0.9375rem] text-muted">
         Each service&rsquo;s collections as the site lists them, with the booking terms set in Studio. Hidden
         services come last.
       </p>
@@ -242,7 +242,7 @@ async function Collections() {
                 {line}
               </p>
             ))}
-            <p className="text-[15px] text-muted">
+            <p className="text-[0.9375rem] text-muted">
               Each is under &ldquo;Planning something more?&rdquo; on that service in Studio. One that leads to a hidden
               service comes back by itself when the service does. Otherwise pick another place for it, or take it out. If
               that leaves the list empty, clear the old guiding note under it too, or its words show again.
@@ -325,7 +325,11 @@ async function WebsiteCopy() {
         note={
           <>
             Give it a topic for a new journal post, or pick a page to tighten or rewrite from what&rsquo;s live. Review
-            the draft, then publish it in Studio. Nothing goes live until you do it there.
+            the draft, then publish it in{" "}
+            <Link href="/studio" target="_blank" rel="noreferrer" className={textLink}>
+              Studio
+            </Link>
+            . Nothing goes live until you do it there.
           </>
         }
       >

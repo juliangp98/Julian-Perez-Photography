@@ -14,7 +14,7 @@ import {
 import { owes } from "@/lib/deliveries";
 import { readDateCheck } from "@/lib/date-check-store";
 import { followUpState } from "@/lib/follow-up";
-import { isBooked, isClosed } from "@/lib/project-state";
+import { apartKey, hiddenByMark, isBooked, isClosed } from "@/lib/project-state";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel, statusTitle } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
 import Link from "next/link";
@@ -162,6 +162,13 @@ const COLUMNS = "mt-7 grid items-start gap-x-14 gap-y-9 lg:grid-cols-[minmax(0,1
 // As much of the latest message as four lines can hold.
 const LATEST_CHARS = 420;
 
+// The services the project's form lists: every one, and the project's own by its
+// title when Studio no longer has it.
+const listedServices = (services: AddService[], own?: string): AddService[] =>
+  !own || services.some((s) => s.slug === own)
+    ? services
+    : [...services, { slug: own, title: serviceTitle(own) ?? own, packages: [] }];
+
 export default async function AdminProjectDetailPage({
   params,
   searchParams,
@@ -222,8 +229,9 @@ export default async function AdminProjectDetailPage({
   // are filled by and the next step reads.
   const own = messages.filter((m) => m.projectId === record.id);
   const ownSent = sentTemplates(own.map(sentEmail), record.statusHistory);
-  // Whether it's a surprise a partner it has or had must not learn of.
-  const surprise = hadPartner(record) && (await surpriseFrom(record, known, ROUTE));
+  // Whether it's a surprise, and one a partner it has or had must not learn of.
+  const isSurprise = await surpriseFrom(record, known, ROUTE);
+  const surprise = hadPartner(record) && isSurprise;
   const today = studioToday();
   const hasForm = !!record.serviceType && hasQuestionnaire(record.serviceType);
   // Studio couldn't be read, so any price below is the code's: said where one
@@ -642,10 +650,12 @@ export default async function AdminProjectDetailPage({
     ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
   // The date and the package, where those answers and the project name
-  // different ones, until the two agree or the project closes.
+  // different ones, until the two agree, he dismisses it or the project closes.
   const differs =
     record.questionnaireSnapshot && !isClosed(record.status)
-      ? apartLines(detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view }))
+      ? detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view })
+          .map((apart) => ({ key: apartKey(apart), text: apartLines([apart])[0] }))
+          .filter(({ key }) => !hiddenByMark(record.todayDismissed?.[key], today))
       : undefined;
   // Answers held for review, read the same way with the questionnaire they
   // answer, and their plan PDF, both opened through the file route (the
@@ -894,7 +904,7 @@ export default async function AdminProjectDetailPage({
             >
               {/* A pipeline email; it prefills from this project. */}
               <ComposeBar key={composeKey} projectId={record.id} initiallyOpen={!!compose}>
-                <p className="mt-1 mb-5 text-[15px] text-muted">
+                <p className="mt-1 mb-5 text-[0.9375rem] text-muted">
                   Pick a template for where this client is in the pipeline.
                   It prefills from the project. Edit, then send or copy.
                 </p>
@@ -1022,7 +1032,7 @@ export default async function AdminProjectDetailPage({
             <div className="min-w-0">
               <AreaPart title="Client completion link">
                 <Panel>
-                  <p className="mb-2 text-[15px] text-muted">
+                  <p className="mb-2 text-[0.9375rem] text-muted">
                     Send this so the client{" "}
                     {record.serviceType
                       ? "fills the planning questionnaire"
@@ -1075,6 +1085,7 @@ export default async function AdminProjectDetailPage({
                   locations: record.locations,
                 }}
                 planSummaryHtml={planSummaryHtml}
+                services={listedServices(panel?.services ?? [], record.serviceType)}
                 sharing={sharing}
                 hasPartner={!!record.partnerEmail}
                 {...(view
@@ -1111,22 +1122,26 @@ export default async function AdminProjectDetailPage({
                 </Panel>
               </AreaPart>
 
-              <AreaPart title="Add-ons">
-                <Panel>
-                  {/* One picked from the list is copied with its price, so
-                      only Studio's own are offered. */}
-                  {oldPrices && <p className="mb-3 text-[15px] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
-                  <AdminAddOns
-                    projectId={record.id}
-                    addOns={record.addOns ?? []}
-                    offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
-                      name: a.name,
-                      price: a.price,
-                      priceYear: a.priceYear,
-                    }))}
-                  />
-                </Panel>
-              </AreaPart>
+              {/* The form to add one stays off paper, so with none there's
+                  nothing to print. */}
+              <div className={record.addOns?.length ? undefined : "print:hidden"}>
+                <AreaPart title="Add-ons">
+                  <Panel>
+                    {/* One picked from the list is copied with its price, so
+                        only Studio's own are offered. */}
+                    {oldPrices && <p className="mb-3 text-[0.9375rem] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
+                    <AdminAddOns
+                      projectId={record.id}
+                      addOns={record.addOns ?? []}
+                      offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
+                        name: a.name,
+                        price: a.price,
+                        priceYear: a.priceYear,
+                      }))}
+                    />
+                  </Panel>
+                </AreaPart>
+              </div>
             </div>,
 
             !view && booking,
@@ -1140,7 +1155,7 @@ export default async function AdminProjectDetailPage({
                     partnerEmail={record.partnerEmail}
                     partnerName={record.partnerName}
                     ccEmails={record.ccEmails ?? []}
-                    partnerLeftOut={partnerLeftOut}
+                    surprise={isSurprise}
                     surpriseSeen={surpriseSeen}
                     {...(view ? { booking: { label: view.booking.label } } : {})}
                   />
@@ -1149,7 +1164,7 @@ export default async function AdminProjectDetailPage({
 
               <AreaPart title="Second photographer access">
                 <Panel>
-                  <p className="mb-4 text-[15px] text-muted">
+                  <p className="mb-4 text-[0.9375rem] text-muted">
                     Grant a second photographer read-only portal access to this
                     project: details, dates, the timeline and shared files, and
                     the planning answers about the shoot. Never the budget, the
@@ -1168,7 +1183,7 @@ export default async function AdminProjectDetailPage({
               <Panel tone="danger" size="roomy" className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
                 <div className="min-w-0 grow basis-72">
                   <h2 className="font-serif text-xl leading-snug text-danger">Danger zone</h2>
-                  <p className="mt-1 max-w-[44em] text-[15px] text-muted">
+                  <p className="mt-1 max-w-[44em] text-[0.9375rem] text-muted">
                     Permanently remove this project, its record and the files
                     stored with it. This can&rsquo;t be undone.
                   </p>

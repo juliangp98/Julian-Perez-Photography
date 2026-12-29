@@ -97,6 +97,7 @@ function fresh() {
     // models the run's choice names.
     // cutOff: models whose answer runs out of room before it begins (no text,
     // finish_reason "length"), as a model that spends its limit reasoning does.
+    // aiHold: each AI answer asked for while it's set waits for POST /__release.
     // aiDelayMs: how long each AI answer is held first, as a slow model's is.
     // smsDelayMs: how long each text's answer is held first (its sender may
     // give up on it meanwhile).
@@ -132,7 +133,7 @@ function fresh() {
     // studioPagesOnly: the two above leave alone the read a publish notice
     // makes, the one read that names its kind as a parameter ($kind).
     script: {
-      replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], aiDelayMs: 0,
+      replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], aiDelayMs: 0, aiHold: false,
       smsDelayMs: 0, emailFailures: 0, emailSendDelayMs: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
       blobListPageSize: 0, blobListFailPage: 0,
@@ -146,6 +147,8 @@ function fresh() {
     // Each file's bytes, under the same address, kept apart so no lookup,
     // listing or call record carries them.
     bytes: new Map(),
+    // The AI answers being held until /__release (script.aiHold).
+    held: [],
   };
 }
 let state = fresh();
@@ -576,6 +579,7 @@ const routes = [
   // before the hold, so one held past a reset never takes a later test's.
   ["POST", /^\/chat\/completions$/, "ai", async (body) => {
     const answer = completion(body);
+    if (state.script.aiHold) await new Promise((release) => state.held.push(release));
     if (state.script.aiDelayMs > 0) await sleep(state.script.aiDelayMs);
     return answer;
   }],
@@ -719,7 +723,13 @@ const server = createServer(async (req, res) => {
   const body = upload ? { size: bytes.length } : await readBody(req).catch(() => null);
 
   if (url.pathname === "/__health") return reply(res, 200, { ok: true });
+  if (url.pathname === "/__release" && req.method === "POST") {
+    state.held.splice(0).forEach((release) => release());
+    return reply(res, 200, { ok: true });
+  }
   if (url.pathname === "/__calls" && req.method === "DELETE") {
+    // Nothing is left waiting on a state that's gone.
+    state.held.splice(0).forEach((release) => release());
     state = fresh();
     return reply(res, 200, { ok: true });
   }

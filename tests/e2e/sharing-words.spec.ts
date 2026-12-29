@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { dayWritten } from "../../src/lib/field-format";
 import { NOT_ASKED, joinSharing, type SharingFields } from "../../src/lib/sharing";
-import { nextSharing, sharingSaid, sharingSeen, sharingView, type SharingRow } from "../../src/lib/sharing-words";
+import { nextSharing, sharingSaid, sharingSeen, sharingStored, sharingView, type SharingRow } from "../../src/lib/sharing-words";
 
 // The rules behind "Sharing online" (src/lib/sharing-words.ts), without a
 // browser: what a client's answers say about sharing their photos, that
@@ -126,6 +126,38 @@ test.describe("his answer beside their words", () => {
     const early = saved(row("p"), []);
     expect(check(early)).toBe("none");
     expect(check({ ...early, questionnaireSnapshot: answers({ sharingConsent: NO }) })).toBe("waiting");
+  });
+
+  test("a save that says what's stored already is the same one, unless it checks something it hasn't", () => {
+    const mine = row("a", { sharingConsent: NO });
+    const no = { answer: "no", note: "Asked them on the phone." } as const;
+    const stored = saved(mine, [], no, true);
+    // Sent twice, with the space the first save trimmed.
+    expect(sharingStored(stored, [], fields({ ...no, note: `${no.note} ` }), true)).toEqual(stored.onlineSharing);
+    expect(sharingStored(stored, [], fields(no), false)).toEqual(stored.onlineSharing);
+    // Another answer, name or note, or nothing stored, is a save of its own.
+    for (const other of [{ answer: "yes" }, { client: true }, { kids: "no" }, { note: "" }] as Partial<SharingFields>[]) {
+      expect(sharingStored(stored, [], fields({ ...no, ...other }), true), JSON.stringify(other)).toBeNull();
+    }
+    expect(sharingStored(mine, [], fields(no), true)).toBeNull();
+    // Their words changed since, or he hadn't checked: his check is news.
+    const changed = { ...stored, questionnaireSnapshot: answers({ sharingConsent: PARTIAL }) };
+    expect(sharingStored(changed, [], fields(no), true)).toBeNull();
+    expect(sharingStored(saved(mine, [], no), [], fields(no), true)).toBeNull();
+  });
+
+  test("a yes for a partner who has another name now is a new one, though the stored one says the same", () => {
+    const yes = { answer: "yes", client: true, partner: true } as const;
+    const then = saved(row("a", undefined, { clientName: "Ana Diaz", partnerName: "Ben Cole" }), [], yes);
+    expect(sharingStored(then, [], fields(yes), false)).toEqual(then.onlineSharing);
+    const renamed = { ...then, partnerName: "Chris Cole" };
+    expect(sharingStored(renamed, [], fields(yes), false)).toBeNull();
+    expect(sharingStored(renamed, [row("b", { sharingConsent: NO })], fields(yes), false)).toBeNull();
+    // A no stands whoever is on it, but what was checked was with someone else.
+    const no = { answer: "no", client: false, partner: true } as const;
+    const refused = saved(row("a", { sharingConsent: NO }, { clientName: "Ana Diaz", partnerName: "Ben Cole" }), [], no, true);
+    expect(sharingStored(refused, [], fields(no), true)).toEqual(refused.onlineSharing);
+    expect(sharingStored({ ...refused, partnerName: "Chris Cole" }, [], fields(no), true)).toBeNull();
   });
 
   test("their yes never fills his in", () => {

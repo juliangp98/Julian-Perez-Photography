@@ -26,8 +26,9 @@ export const PRICES_FROM = "2026-12-24";
 export const EARLIER_PRICE_YEAR = "2026";
 
 type EarlierPrices = {
-  // With the list of what it included, where that changed too.
-  packages: Record<string, { price: string; priceNote?: string; inclusions?: string[] }>;
+  // With its coverage line and the list of what it included, where those
+  // changed too.
+  packages: Record<string, { price: string; priceNote?: string; duration?: string; inclusions?: string[] }>;
   addOns: Record<string, string>;
   // Add-ons today's list has another in place of. A project from before is
   // still offered them.
@@ -60,8 +61,8 @@ const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
         ],
       },
       Silver: { price: "$2,800" },
-      Essentials: { price: "$2,400" },
-      Mini: { price: "$800" },
+      Essentials: { price: "$2,400", duration: "Prep, ceremony, key reception events" },
+      Mini: { price: "$800", duration: "Ceremony + portraits + newlywed shots" },
       "Vow Renewal & Anniversary": { price: "$1,400" },
     },
     addOns: {
@@ -320,9 +321,9 @@ type Priced = Pick<ServiceCategory, "slug" | "packages" | "addOns">;
 
 // The service at the earlier prices: each package's price and note and each
 // add-on's price, with `priceYear` on the ones that differ from today's, and
-// the replaced add-ons at the end. What a package includes goes back only
-// where the earlier list has it, and a name that isn't there stays as the
-// service has it.
+// the replaced add-ons at the end. A package's coverage line and what it
+// includes go back only where the earlier list has them, and a name that isn't
+// there stays as the service has it.
 export function earlierPrices<S extends Priced>(service: S): S {
   const before = BEFORE[service.slug];
   if (!before) return service;
@@ -341,6 +342,7 @@ export function earlierPrices<S extends Priced>(service: S): S {
         ...p,
         price: was.price,
         priceNote: was.priceNote,
+        duration: was.duration ?? p.duration,
         inclusions: was.inclusions ?? p.inclusions,
         priceYear: EARLIER_PRICE_YEAR,
       };

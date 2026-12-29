@@ -110,7 +110,7 @@ test("one save goes out at a time, and words typed during it go in the next, on 
   expect(await flushed).toBe(true);
 });
 
-test("each way a save fails: no answer, a server error or too many requests is tried again, a refusal waits for the next change, and a newer save elsewhere stops this copy", async () => {
+test("each way a save fails: no answer, a server error or too many requests is tried again, a refusal waits for the next change, and a newer save elsewhere or a deleted project stops this copy", async () => {
   for (const [answer, state, wait] of [
     [null, "error", 5000],
     [new Response("<h1>An error occurred</h1>", { status: 504 }), "error", 5000],
@@ -118,6 +118,7 @@ test("each way a save fails: no answer, a server error or too many requests is t
     [Response.json({ error: "Too many requests." }, { status: 429 }), "error", 5000],
     [Response.json({ error: "Invalid request." }, { status: 400 }), "rejected", null],
     [Response.json({ error: "Saved somewhere else." }, { status: 409 }), "conflict", null],
+    [Response.json({ error: "That project isn't here anymore." }, { status: 404 }), "gone", null],
   ] as const) {
     const { saves, waits, tick } = setUp();
     const draft = new CallDraft("p1");
@@ -128,8 +129,8 @@ test("each way a save fails: no answer, a server error or too many requests is t
     expect(draft.hasPending(), state).toBe(true);
     expect(waits(), state).toBe(wait);
     draft.setNotes("Kept, and more");
-    // Only a copy that lost to a newer one stops saving.
-    expect(waits(), state).toBe(state === "conflict" ? null : 1500);
+    // Only a copy that lost to a newer one, or whose project is gone, stops.
+    expect(waits(), state).toBe(["conflict", "gone"].includes(state) ? null : 1500);
     expect(draft.snapshot().notes, state).toBe("Kept, and more");
   }
 });

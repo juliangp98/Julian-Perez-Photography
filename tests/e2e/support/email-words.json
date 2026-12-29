@@ -1801,7 +1801,7 @@
  {
   "name": "The morning email",
   "to": "julian",
-  "subject": "Today, November 30: 2 things need you",
+  "subject": "Today, November 30: 3 things need you",
   "html": [
    "Monday's list, longest waiting first.",
    "Julian Perez Photography",
@@ -1813,6 +1813,9 @@
    "Casey's Wedding",
    "Second payment due Friday",
    "Send a reminder <https://julianperezphotography.com/admin/projects/00000000-0000-4000-8000-000000000004>",
+   "Bundles to check",
+   "First Year Bundle isn't offered. Its package was renamed in Studio.",
+   "Open Collections <https://julianperezphotography.com/admin/content?tab=collections>",
    "Open the board → <https://julianperezphotography.com/admin/projects>",
    "Based in NOVA · Serving the DMV",
    "julianperezphotography.com <https://julianperezphotography.com> · (the studio's email) <mailto:(the studio's email)>",
@@ -1830,6 +1833,10 @@
    "Casey's Wedding",
    "Second payment due Friday",
    "Send a reminder: https://julianperezphotography.com/admin/projects/00000000-0000-4000-8000-000000000004",
+   "",
+   "Bundles to check",
+   "First Year Bundle isn't offered. Its package was renamed in Studio.",
+   "Open Collections: https://julianperezphotography.com/admin/content?tab=collections",
    "",
    "Open the board: https://julianperezphotography.com/admin/projects"
   ]

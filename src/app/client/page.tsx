@@ -24,9 +24,9 @@ export function generateMetadata(): Promise<Metadata> {
 
 function Door({ title, line, children }: { title: string; line: ReactNode; children: ReactNode }) {
   return (
-    <section className="flex flex-col items-start rounded-lg border border-border bg-white px-6 py-7 sm:p-11">
+    <section className="flex flex-col items-start rounded-lg border border-border bg-white px-6 enlarged:px-4 py-7 sm:p-11">
       <h2 className={groupTitle}>{title}</h2>
-      <p className="mt-3 mb-6 max-w-[27em] text-[17px] text-foreground/80">{line}</p>
+      <p className="mt-3 mb-6 max-w-[27em] text-[1.0625rem] text-foreground/80">{line}</p>
       <div className="mt-auto">{children}</div>
     </section>
   );
@@ -63,7 +63,7 @@ export default async function ClientPage() {
           </Button>
         </Door>
       </div>
-      <p className="mt-7 text-[17px] text-foreground/80 sm:mt-9">
+      <p className="mt-7 text-[1.0625rem] text-foreground/80 sm:mt-9">
         Can&rsquo;t find your gallery link?{" "}
         <a href={`mailto:${settings.contactEmail}`} className="underline underline-offset-4 hover:text-accent-text">
           Email me

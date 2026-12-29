@@ -5,6 +5,7 @@ import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
 import { postJson } from "@/lib/post-json";
+import { useRowLeft } from "./RowActions";
 import { useThreadStatus } from "./ThreadStatus";
 
 // A project a message can move to, as the Move list shows it, and whether
@@ -27,7 +28,7 @@ const FAILED = {
 // to another session of its booking (`inBooking`), where an answer still
 // goes. `projectId` is the session the message is on. After it the
 // line says where the message went, with a link there ("Open it"), and the
-// row's Move buttons hide. On a thread with a status line (ThreadStatus) the
+// row's buttons hide, Move's and the others (RowActions). On a thread with a status line (ThreadStatus) the
 // line goes there, which takes focus and reads it out; elsewhere it shows in
 // the buttons' place and takes focus itself (the button that had it is
 // gone). A failure shows its line beside the buttons; pressed again after no
@@ -57,6 +58,7 @@ export default function MoveMessage({
 }) {
   const id = useId();
   const status = useThreadStatus();
+  const leave = useRowLeft();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState<"move" | "new" | null>(null);
@@ -88,6 +90,7 @@ export default function MoveMessage({
       const label = typeof json.label === "string" ? json.label : undefined;
       const result = { line: line(label), href: `/admin/projects/${json.projectId}?tab=messages` };
       setDone(result);
+      leave?.();
       status?.report(result);
       return;
     }

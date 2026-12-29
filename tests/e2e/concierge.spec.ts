@@ -5,6 +5,7 @@ import { expectOnTop } from "./support/looks";
 import { belowMenu, menuList, openPhoneMenu, phoneMenu, pointAtList } from "./support/menu";
 import { PHONE } from "./support/phone";
 import { getBundles } from "../../src/lib/bundle-catalog";
+import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
 
 // Public booking concierge (/api/concierge) — content-grounded, rate-limited,
@@ -138,6 +139,24 @@ test("concierge: the chat still answers a question after a reply over 800 charac
   // The visitor reads the whole reply; only the AI's copy is cut.
   expect(long.length).toBeGreaterThan(2000);
   expect((await askedTurns(fakes)).map((m) => m.content.length)).toEqual([29, 2000, 18]);
+});
+
+test("concierge: a call's page at Square is shown under the call's name, never as its address", async ({ request, fakes }) => {
+  const { discoveryCall, venueWalkthrough } = siteSettingsFallback.calls;
+  await fakes.script({
+    replies: [
+      `Pick a time at ${discoveryCall.url}. Or [walk the venue with me](${venueWalkthrough.url}), or <${discoveryCall.url}>.\n- [${discoveryCall.url}](${discoveryCall.url})\n- ${discoveryCall.url}/more`,
+    ],
+  });
+  const res = await request.post("/api/concierge", {
+    headers: { "x-forwarded-for": "10.99.20.12" },
+    data: { messages: [{ role: "user", content: "Can we talk first?" }] },
+  });
+  const named = `[Discovery call](${discoveryCall.url})`;
+  expect((await res.json()).reply).toBe(
+    // An address that isn't a call's is left as it was written.
+    `Pick a time at ${named}. Or [walk the venue with me](${venueWalkthrough.url}), or ${named}.\n- ${named}\n- ${discoveryCall.url}/more`,
+  );
 });
 
 test("concierge: the prompt carries the site's writing rules and no promised delivery time", async ({ request, fakes }) => {
@@ -313,6 +332,61 @@ test("concierge: a reply's bold words and its links are drawn as such, one insid
     ["https://example.com/a", "https://example.com/a", true],
   ]);
   await expect(log.locator("strong").first()).toHaveText("$900");
+});
+
+test("concierge: an email address in a reply is a link, broken only at its dots and its @ on a phone, and a link is read out by its words", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { log, box, told } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  const ADDRESS = "julian@julianperezphotography.com";
+  await answer(1, `Write to ${ADDRESS}. Or pick a time: [Discovery call](https://book.example.com/a/very/long/address).`);
+  const link = log.getByRole("link", { name: ADDRESS });
+  await expect(link).toHaveAttribute("href", `mailto:${ADDRESS}`);
+  await expect(link).toHaveText(ADDRESS);
+  // What each line of each link holds.
+  const linesOf = (links: Element[]) =>
+    links.map((a) => {
+      const range = document.createRange();
+      const found = new Map<number, string>();
+      const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const text = walk.currentNode as Text;
+        for (let i = 0; i < text.length; i++) {
+          range.setStart(text, i);
+          range.setEnd(text, i + 1);
+          const top = Math.round(range.getBoundingClientRect().top);
+          found.set(top, (found.get(top) ?? "") + text.data[i]);
+        }
+      }
+      return [...found.values()];
+    });
+  const [lines] = await link.evaluateAll(linesOf);
+  expect(lines.length).toBeGreaterThan(1);
+  for (const line of lines.slice(1)) expect(line).toMatch(/^[@.]/);
+  await expect(log).toContainText(`Write to ${ADDRESS}. Or pick a time: Discovery call.`);
+  await expect(told).toHaveText(`Write to ${ADDRESS}. Or pick a time: Discovery call.`);
+
+  // A call's name is kept in whole words wherever a line ends, and a bare
+  // address fills its line and breaks anywhere.
+  const CALL = "Wedding timeline call";
+  const PLACE = `https://book.example.com/${"a".repeat(80)}`;
+  await box.fill(Q);
+  await box.press("Enter");
+  await answer(2, Array.from({ length: 24 }, (_, n) => `- ${"m".repeat(n + 1)} [${CALL}](${PLACE})`).join("\n") + `\n- At ${PLACE}`);
+  const calls = log.getByRole("link", { name: CALL });
+  await expect(calls).toHaveCount(24);
+  const broken = (await calls.evaluateAll(linesOf)).filter((held) => held.length > 1);
+  expect(broken.length).toBeGreaterThan(0);
+  for (const held of broken) for (const line of held) expect(CALL.split(" ")).toEqual(expect.arrayContaining(line.trim().split(" ")));
+  // It starts beside "At" and goes on at the start of the next line.
+  const [first, second] = await log
+    .getByRole("link", { name: PLACE })
+    .evaluate((a) => [...a.getClientRects()].map((line) => line.left));
+  expect(first).toBeGreaterThan(second);
 });
 
 test("concierge: on a phone the chat is a little over half the screen, and its text is large enough that an iPhone doesn't zoom", async ({

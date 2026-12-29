@@ -39,7 +39,7 @@ const CONFIG = {
     idPrefix: "np",
     openLabel: "New project",
     heading: "New project",
-    intro: <p className="text-[15px] text-muted">Booked through Square, or over the phone? Add the project here.</p>,
+    intro: <p className="text-[0.9375rem] text-muted">Booked through Square, or over the phone? Add the project here.</p>,
     serviceLabel: "Service",
     dateLabel: "Event date",
     dupLead: "A",
@@ -203,7 +203,7 @@ export default function NewProjectForm({
           </div>
 
           {dup && (
-            <div className="rounded-lg border border-border bg-background px-4 py-3 text-[15px]">
+            <div className="rounded-lg border border-border bg-background px-4 py-3 text-[0.9375rem]">
               {c.dupLead} {dupTitle ? `${dupTitle} ` : ""}
               {dup.as === "partner" && c.dupPartnerTail ? c.dupPartnerTail(dup.clientFirst) : c.dupTail}
               <div className="mt-1 flex flex-wrap items-center gap-x-4">

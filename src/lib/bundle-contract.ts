@@ -19,7 +19,7 @@ import {
 } from "./bundles";
 import { eventDay, formatHumanDate, listOf } from "./field-format";
 import { formatDollars } from "./money";
-import { placeName } from "./place-name";
+import { placeShown } from "./place-name";
 import { alonePricesFor, earliestMade } from "./price-history";
 import { serviceNoun } from "./project-name";
 import type { ServiceCategory } from "./types";
@@ -86,7 +86,7 @@ function rowOf({ session, planned, real }: MatchedSession<ContractSession>, serv
     // One the bundle doesn't have goes by its own name.
     type: (planned && real?.name) || oneLine(session.projectName) || serviceNoun(session.serviceType) || "Session",
     when: formatHumanDate(eventDay(session.eventDate)) || undefined,
-    place: oneLine(placeName(session.locations?.[0])),
+    place: oneLine(placeShown(session.locations?.[0])),
   };
 }
 

@@ -6,7 +6,10 @@
 //   it's refused.
 // - `leave`: one session is taken out of its booking, never its only one, so
 //   a click here never ends a booking and deletes Julian's notes on it. One
-//   of two leaves the other as a one-off, and the booking ends.
+//   of two leaves the other as a one-off, and the booking ends. A project of
+//   theirs that's in no booking any more answers as done, since the first
+//   press may have worked and only its answer was lost; nothing is noted or
+//   emailed again.
 // Whose projects they are is read fresh (as the client or the partner); one
 // that isn't theirs now answers 404. Every project asked, and every session
 // of a booking touched, must be an open lead with none of Julian's paperwork
@@ -194,8 +197,14 @@ export const POST = defineRoute({
 
     const record = await getProjectForEmail(data.projectId, session.email, surprisesAmong);
     if (!record) return notTheirs();
+    // Read again, for a press that crossed another: out of its booking is done,
+    // and a booking id that names no booking isn't.
+    const gone = async () => {
+      const now = await getProjectForEmail(data.projectId, session.email, surprisesAmong);
+      return now && !now.bundleId ? { ok: true, dissolved: false } : apiError(404, BOOKING_REFUSAL.gone);
+    };
     const booking = await getBooking(record.bundleId, ROUTE, { money: "client" });
-    if (!booking) return apiError(404, BOOKING_REFUSAL.gone);
+    if (!booking) return gone();
     const members = sessionOrder(await listBookingMembers(booking.id));
     if (!groupable(record) || !groupableBooking(members, booking.money)) return notGroupable();
     const name = sessionNames(members).get(record.id) ?? sessionName(record);
@@ -204,7 +213,7 @@ export const POST = defineRoute({
     if (left.outcome === "sql-missing") return sqlMissing();
     if (left.outcome === "money") return notGroupable();
     if (left.outcome === "last") return apiError(422, BOOKING_REFUSAL.onlySession);
-    if (left.outcome !== "left") return apiError(404, BOOKING_REFUSAL.gone);
+    if (left.outcome !== "left") return gone();
 
     const who = whoOn(record, record.viewer.as, session.email);
     await note(record.id, BOOKING_NOTE.takenOutInPortal(who, booking.label));

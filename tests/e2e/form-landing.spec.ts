@@ -750,8 +750,22 @@ test.describe("a questionnaire on a project that has answers", () => {
     expect(savedOn(refused.rows[0])).toEqual(again);
     expect(plansOn(refused.rows[0])).toEqual([]);
 
+    // One that keeps changing for a second takes them all the same, and so does
+    // a set Julian accepts meanwhile.
+    const busy = [{}, {}, {}, {}];
+    const late = await land({ rows: [project()], meanwhile: busy, submits: [open(LINK), send({ weddingParty: "Five" }, LINK)] });
+    expect(late.answers[1]).toMatchObject({ outcome: "applied" });
+    expect(savedOn(late.rows[0]).weddingParty).toBe("Five");
+    const accepted = await land({
+      rows: [project(holding({ email: AVERY, venueName: "Oak Barn" }))],
+      meanwhile: busy,
+      submits: [accept(2)],
+    });
+    expect(accepted.answers[0]).toMatchObject({ ok: true });
+    expect(savedOn(accepted.rows[0]).venueName).toBe("Oak Barn");
+
     // One that won't stand still, and a store that fails, lose nothing there.
-    for (const trouble of [{ meanwhile: [{}, {}, {}] }, { unwritten: 1 }]) {
+    for (const trouble of [{ meanwhile: [...busy, {}] }, { unwritten: 1 }]) {
       const lost = await land({ rows: [project()], ...trouble, submits: [open(LINK), send({ weddingParty: "Five" }, LINK)] });
       expect(lost.answers[1], JSON.stringify(trouble)).toHaveProperty("threw");
       expect(savedOn(lost.rows[0])).toEqual(WEDDING);
@@ -1618,16 +1632,66 @@ test.describe("a questionnaire on a booked project", () => {
     expect(drawn.at(-1)?.read).toMatchObject({ eventDate: "2028-06-12", package: "Essentials" });
   });
 
-  test("before Booked, and once it's closed, the date they give is the project's", async () => {
-    for (const status of ["new-inquiry", "proposal-sent", "archived"]) {
-      const { answers: got, rows } = await land({
-        rows: [project({ status, ...(status === "archived" ? { documents: [CONTRACT] } : {}) })],
-        submits: [bare(moved, 1, keyed)],
-      });
+  test("before Booked, the date they give is the project's", async () => {
+    for (const status of ["new-inquiry", "proposal-sent"]) {
+      const { answers: got, rows } = await land({ rows: [project({ status })], submits: [bare(moved, 1, keyed)] });
       expect(got[0], status).toMatchObject({ dateSet: "2028-06-14" });
       expect(got[0].kept, status).toBeUndefined();
       expect(rows[0].event_date, status).toBe("2028-06-14");
     }
+  });
+
+  test("a range keeps its days on a booked project, and a closed one keeps whatever date it has", async () => {
+    for (const [status, was, says] of [
+      ["booked", "November 20-21, 2028", "November 20-21, 2028"],
+      ["planning", "Nov 20-21, 2028", "Nov 20-21, 2028"],
+      ["archived", "2028-06-12", "June 12, 2028"],
+      ["lost", "2028-06-12", "June 12, 2028"],
+      ["declined", "Fall 2028", "Fall 2028"],
+    ] as const) {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project({ status, event_date: was })],
+        submits: [bare(moved, 1, keyed), bare(moved, 2)],
+      });
+      const kept = [`They wrote June 14, 2028 for the date. The project still says ${says}.`];
+      expect(got[0], `${status} ${was}`).toMatchObject({ outcome: "applied", kept });
+      expect(got[0].dateSet, `${status} ${was}`).toBeUndefined();
+      expect(rows[0].event_date, `${status} ${was}`).toBe(was);
+      // The answers are theirs, whole, and the plan PDF says the project's.
+      expect(savedOn(rows[0]).eventDate, `${status} ${was}`).toBe("2028-06-14");
+      expect(drawn[0].read.eventDate, `${status} ${was}`).toBe(was);
+      // The same ones again say so again.
+      expect(got[1].kept, `${status} ${was}`).toEqual(kept);
+    }
+    // One with no date takes theirs, closed or not.
+    const none = await land({ rows: [project({ status: "lost", event_date: null })], submits: [bare(moved, 1, keyed)] });
+    expect(none.answers[0]).toMatchObject({ dateSet: "2028-06-14" });
+    expect(none.rows[0].event_date).toBe("2028-06-14");
+  });
+
+  test("the same answers sent again say the date they gave, so a second alert can say who else is on it", async () => {
+    const lead = project({ status: "proposal-sent" });
+    const twice = await land({ rows: [lead], submits: [bare(moved, 1, keyed), bare(moved, 2, keyed)] });
+    expect(twice.answers).toMatchObject([
+      { outcome: "applied", dateSet: "2028-06-14" },
+      { outcome: "applied", dateSet: "2028-06-14", joined: { had: { repeat: true } } },
+    ]);
+    // Without the link: a blank project filled, then found filled.
+    const blank = { questionnaire_snapshot: null, questionnaire_at: null, event_date: null };
+    const filled = await land({ rows: [project({ ...blank, status: "proposal-sent" })], submits: [bare(moved), bare(moved, 2)] });
+    expect(filled.answers).toMatchObject([
+      { outcome: "filled", dateSet: "2028-06-14" },
+      { outcome: "already", dateSet: "2028-06-14" },
+    ]);
+    // Changing something else later says nothing new of the date, and a date
+    // the project keeps from them is never theirs to say.
+    const later = await land({
+      rows: [lead],
+      submits: [bare(moved, 1, keyed), bare({ ...moved, weddingParty: "Five each" }, 2, { ...through(1), changed: ["weddingParty"] })],
+    });
+    expect(later.answers[1]).not.toHaveProperty("dateSet");
+    const booked = await land({ rows: [project({ status: "booked" })], submits: [bare(moved, 1, keyed), bare(moved, 2, keyed)] });
+    expect(booked.answers[1]).not.toHaveProperty("dateSet");
   });
 
   test("a lead in a booking whose contract is in keeps its date, and so does one whose booking can't be read", async () => {
@@ -1848,6 +1912,48 @@ test.describe("answers held beside a project's own", () => {
     expect(accepted.answers).toEqual([{ ok: true, drop: [plan(8).url, plan(2).url], withoutPlan: true }]);
     expect(savedOn(accepted.rows[0])).toEqual(SET);
     expect(accepted.rows[0].questionnaire_pending).toBeNull();
+  });
+
+  test("a first set of answers whose plan PDF can't be listed is saved all the same, and the PDF is told", async () => {
+    const first = (more: Record<string, unknown> = {}): Step => ({
+      form: "questionnaire",
+      input: { name: "Avery Lane", email: AVERY, service: "weddings", answers: WEDDING, pdf: plan(1), ...more },
+    });
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    for (const [name, rows, outcome] of [
+      ["a new project", [], "applied"],
+      ["one with no answers", [project(none)], "filled"],
+    ] as const) {
+      const got = await land({ rows: [...rows], broken: ["add_document"], submits: [first()] });
+      expect(got.answers[0], name).toMatchObject({ outcome, unlistedPdf: plan(1).url });
+      expect(savedOn(got.rows[0]), name).toEqual(WEDDING);
+      expect(plansOn(got.rows[0]), name).toEqual([]);
+      const listed = await land({ rows: [...rows], submits: [first()] });
+      expect(listed.answers[0], name).toMatchObject({ outcome });
+      expect(listed.answers[0], name).not.toHaveProperty("unlistedPdf");
+      expect(plansOn(listed.rows[0]), name).toEqual([plan(1).url]);
+    }
+  });
+
+  test("accepting a set that changes nothing draws no second plan PDF, while the one there is as new as the answers", async () => {
+    const listed = (uploadedAt: string) => ({
+      documents: [{ id: "d1", type: "questionnaire-pdf", ...plan(1), label: "Wedding Day Plan", uploadedAt }],
+    });
+    const same = holding({ email: AVERY, weddingParty: WEDDING.weddingParty });
+    const current = await land({ rows: [project({ ...same, ...listed("2028-01-01T00:00:00Z") })], submits: [accept(2)] });
+    expect(current.answers).toEqual([{ ok: true, drop: [plan(8).url] }]);
+    expect(current.drawn).toEqual([]);
+    expect(plansOn(current.rows[0])).toEqual([plan(1).url]);
+    expect(current.rows[0].questionnaire_pending).toBeNull();
+
+    // An older one, none at all, or a set that does change something: drawn.
+    const older = project({ ...same, ...listed("2020-01-01T00:00:00Z") });
+    const changes = project({ ...holding({ email: AVERY, venueName: "Oak Barn" }), ...listed("2028-01-01T00:00:00Z") });
+    for (const row of [older, project(same), changes]) {
+      const got = await land({ rows: [row], submits: [accept(2)] });
+      expect(got.drawn).toHaveLength(1);
+      expect(plansOn(got.rows[0])).toContain(plan(2).url);
+    }
   });
 
   test("a set held while they're saved stays, less what they answered", async () => {
@@ -2103,9 +2209,22 @@ test.describe("who else is on the date a form gave", () => {
 });
 
 // An email draft reads the client's answers beside the project's own date.
+test("a draft is told where a place labeled by a part of the day is, not the part", async () => {
+  const at = async (label: string) => {
+    const { answers: got } = await land({
+      rows: [lead(1, { locations: [{ label, address: "1 Farm Rd, Leesburg" }] })],
+      submits: [{ form: "facts", id: idOf(1) }],
+    });
+    return (got[0] as unknown as string[]).filter((line) => /Farm Rd|Ceremony|Stone Barn/.test(line)).join(" ");
+  };
+  expect(await at("Ceremony")).toMatch(/1 Farm Rd, Leesburg/);
+  expect(await at("Ceremony")).not.toContain("Ceremony");
+  expect(await at("Stone Barn")).toContain("Stone Barn");
+});
+
 test("a draft is told which date and package are right while their answers give others", async () => {
-  const facts = async (columns: Record<string, unknown>) =>
-    (await land({ rows: [project(columns)], submits: [{ form: "facts", id: idOf(1) }] })).answers[0] as unknown as string[];
+  const facts = async (columns: Record<string, unknown>, session?: boolean) =>
+    (await land({ rows: [project(columns)], submits: [{ form: "facts", id: idOf(1), session }] })).answers[0] as unknown as string[];
   const right = (told: string[]) => told.filter((f) => f.startsWith("The right "));
   for (const status of ["new-inquiry", "booked", "delivered"]) {
     const told = await facts({ status, event_date: "2028-06-20", package: "Premium" });
@@ -2118,6 +2237,15 @@ test("a draft is told which date and package are right while their answers give 
   expect(right(await facts({}))).toEqual([]);
   expect(right(await facts({ event_date: null, package: null }))).toEqual([]);
   expect(right(await facts({ event_date: "2028-06-20", questionnaire_snapshot: null }))).toEqual([]);
+
+  // A booking's session has its package from the owner. Whether it is one goes
+  // by the booking that was read, as on the project's page: one it still names
+  // may be gone.
+  const apart = { bundle_id: idOf(9), package: "Premium" };
+  const pkg = ["The right package is Premium, not the Essentials in their questionnaire answers."];
+  expect(right(await facts(apart, true))).toEqual([]);
+  expect(right(await facts(apart, false))).toEqual(pkg);
+  expect(right(await facts(apart))).toEqual([]);
 });
 
 // What the owner's alert says changed (src/lib/answer-changes.ts).

@@ -22,18 +22,18 @@ export default function ProjectLines({ lines }: { lines: readonly BoardLine[] })
               </span>
               {line.booking && <span className="block text-sm text-muted">{line.booking}</span>}
             </span>
-            <span className="max-w-36 text-right text-[15px] wrap-anywhere lg:order-first lg:text-left lg:font-medium">
+            <span className="max-w-36 text-right text-[0.9375rem] wrap-anywhere lg:order-first lg:text-left lg:font-medium">
               {line.date}
             </span>
-            <span className="col-span-2 min-w-0 text-[15px] text-muted lg:col-span-1 lg:text-base">{line.kind}</span>
+            <span className="col-span-2 min-w-0 text-[0.9375rem] text-muted lg:col-span-1 lg:text-base">{line.kind}</span>
             <span
-              className={`col-span-2 min-w-0 text-[15px] wrap-anywhere empty:hidden lg:col-span-1 lg:text-base lg:empty:block ${
+              className={`col-span-2 min-w-0 text-[0.9375rem] wrap-anywhere empty:hidden lg:col-span-1 lg:text-base lg:empty:block ${
                 line.onToday ? "font-medium text-accent-text" : "text-muted"
               }`}
             >
               {line.next}
             </span>
-            <span className="col-span-2 min-w-0 text-sm text-muted empty:hidden lg:col-span-1 lg:text-right lg:text-[15px] lg:empty:block">
+            <span className="col-span-2 min-w-0 text-sm text-muted empty:hidden lg:col-span-1 lg:text-right lg:text-[0.9375rem] lg:empty:block">
               {line.contact}
             </span>
           </Link>

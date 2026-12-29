@@ -76,7 +76,7 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
             Today
           </h2>
           {rows.length > 0 && (
-            <span className="text-[15px] text-muted">
+            <span className="text-[0.9375rem] text-muted">
               {rows.length} {rows.length === 1 ? "thing" : "things"}
             </span>
           )}

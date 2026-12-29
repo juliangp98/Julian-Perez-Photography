@@ -45,7 +45,7 @@ import {
   type CallSummary,
 } from "@/lib/calls";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
-import { placeName } from "@/lib/place-name";
+import { placeShown } from "@/lib/place-name";
 import { postJson } from "@/lib/post-json";
 import { useAiAction } from "./ai/useAiAction";
 import { composeDraft } from "@/components/admin/compose-draft";
@@ -61,6 +61,7 @@ const SAVE_ERRORS: Partial<Record<CallSaveState, string>> = {
   rejected: "Couldn't save the last change. Typing again retries it.",
   conflict:
     "These notes were saved in another window since this page opened, so this copy has stopped saving. Copy anything new, then reload.",
+  gone: "That project isn't here anymore, so these notes have nowhere to save. Copy anything you want to keep.",
 };
 
 const savedTime = (iso: string) =>
@@ -180,7 +181,7 @@ export default function DiscoveryCall({
       {/* Under the large breakpoint the notes sit at the bottom: the save status
           stays in view the whole way down, the notes included. */}
       {saveStatus && (
-        <div className="sticky top-(--menu) z-30 col-span-full -mx-6 border-b border-border bg-background px-6 py-2 lg:hidden">
+        <div className="sticky top-(--menu) z-30 col-span-full -mx-6 enlarged:-mx-3 border-b border-border bg-background px-6 enlarged:px-3 py-2 lg:hidden">
           {saveStatus}
         </div>
       )}
@@ -252,7 +253,7 @@ export default function DiscoveryCall({
           {guide.sections.map(renderSection)}
           {earlier.length > 0 && (
             <Fold key="earlier" title="Answered under another guide" open>
-              <p className="text-[15px] text-muted">
+              <p className="text-[0.9375rem] text-muted">
                 From an earlier tailoring, or the guide for another service. They&rsquo;re kept, and the
                 summary reads them.
               </p>
@@ -354,7 +355,7 @@ function CallSummaryPanel({
 
   const hasText = Object.values(summary).some((v) => v.trim());
   const dirty = SUMMARY_PARTS.some((p) => summary[p.key] !== savedSummary[p.key]);
-  const venueNow = placeName(locations[0]);
+  const venueNow = placeShown(locations[0]);
 
   async function summarize() {
     setSummarizeNote("");
@@ -437,11 +438,13 @@ function CallSummaryPanel({
   const unsaved =
     notesState === "signed-out"
       ? "You're signed out, so your latest notes haven't saved and the summary can't read them. Sign in again in another tab, then try again."
-      : notesState === "conflict"
-        ? "These notes stopped saving because they changed in another window, so the summary can't read them. Copy anything new, then reload."
-        : notesState === "rejected"
-          ? "Your latest change couldn't save, so the summary can't read it. Edit it and try again."
-          : "Your latest notes haven't saved, so the summary can't read them yet. Try again in a moment.";
+      : notesState === "gone"
+        ? "That project isn't here anymore, so there's nothing for the summary to read."
+        : notesState === "conflict"
+          ? "These notes stopped saving because they changed in another window, so the summary can't read them. Copy anything new, then reload."
+          : notesState === "rejected"
+            ? "Your latest change couldn't save, so the summary can't read it. Edit it and try again."
+            : "Your latest notes haven't saved, so the summary can't read them yet. Try again in a moment.";
 
   const suggested = (Object.keys(updates) as (keyof CallUpdates)[]).filter(
     (k) => updates[k] !== undefined && updates[k] !== null,
@@ -480,7 +483,7 @@ function CallSummaryPanel({
           className="block"
         />
         {call?.heldAt && (
-          <p className="text-[15px] text-muted">
+          <p className="text-[0.9375rem] text-muted">
             Call held {formatHumanDate(call.heldAt, { timeZone: STUDIO_TIME_ZONE })}.
           </p>
         )}

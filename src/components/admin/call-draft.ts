@@ -10,7 +10,9 @@
 // it, 409, and the panel says so), while this copy retrying a save whose reply
 // was lost isn't taken for another. A failed save keeps what's pending and
 // tries again, one refused for being signed out included, so signing in from
-// another tab is enough; any other refusal waits for the next change.
+// another tab is enough; any other refusal waits for the next change. Once the
+// project itself is gone nothing more is sent, and what's typed stays on
+// screen to copy.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CallNotes } from "@/lib/calls";
@@ -19,7 +21,10 @@ import { postJson } from "@/lib/post-json";
 const AUTOSAVE_MS = 1500;
 const RETRY_MS = 5000;
 
-export type CallSaveState = "idle" | "saving" | "saved" | "error" | "signed-out" | "rejected" | "conflict";
+export type CallSaveState = "idle" | "saving" | "saved" | "error" | "signed-out" | "rejected" | "conflict" | "gone";
+
+// The states no further save can mend.
+const STOPPED: readonly CallSaveState[] = ["conflict", "gone"];
 
 export type CallDraftSnapshot = {
   answers: Record<string, string>;
@@ -105,9 +110,10 @@ export class CallDraft {
   }
 
   // A change typed: shown at once, saved shortly. A copy that lost to a newer
-  // save elsewhere stops saving, but keeps what's typed on screen.
+  // save elsewhere, or whose project is gone, stops saving, but keeps what's
+  // typed on screen.
   private changed() {
-    if (this.snap.state !== "conflict") this.later(AUTOSAVE_MS);
+    if (!STOPPED.includes(this.snap.state)) this.later(AUTOSAVE_MS);
   }
 
   // `ask` is the question on screen, when it's known.
@@ -135,7 +141,7 @@ export class CallDraft {
     while (this.saving) await this.saving;
     // A failed save set its own retry: this is it.
     this.clearTimer();
-    if (this.hasPending() && this.snap.state !== "conflict") await this.send();
+    if (this.hasPending() && !STOPPED.includes(this.snap.state)) await this.send();
     return !this.hasPending();
   }
 
@@ -159,16 +165,19 @@ export class CallDraft {
         return;
       }
       // Worth another try: no answer, the server, or a sign-in that ran out.
-      // Not: a save refused as it stands, or one that lost to a newer save.
+      // Not: a save refused as it stands, one that lost to a newer save, or one
+      // for a project that's been deleted.
       const { status } = sent;
       const failed: CallSaveState =
         status === 401
           ? "signed-out"
           : status === 409
             ? "conflict"
-            : status === 0 || status >= 500 || status === 429
-              ? "error"
-              : "rejected";
+            : status === 404
+              ? "gone"
+              : status === 0 || status >= 500 || status === 429
+                ? "error"
+                : "rejected";
       // Put it back under anything typed since.
       this.pending = {
         answers: { ...patch.answers, ...this.pending.answers },

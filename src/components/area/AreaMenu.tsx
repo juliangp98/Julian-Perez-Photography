@@ -9,7 +9,7 @@ import MenuButton from "@/components/marketing/nav/MenuButton";
 import { whereIn } from "@/components/marketing/nav/menu-data";
 import { MenuWord } from "@/components/marketing/nav/menus";
 import { buttonClass } from "@/components/ui/Button";
-import { quietLink } from "@/components/ui/tab-look";
+import { quietLink, siteNameLook } from "@/components/ui/tab-look";
 import { AREA_WIDE, areaMenus, type AreaMenuData } from "./area-menus";
 import { areaOf } from "./area-of";
 
@@ -50,8 +50,8 @@ function Bar({ siteName, path, menu }: { siteName: string; path: string; menu: A
     <>
       <SkipToPage />
       <header data-area-menu className="sticky top-0 z-40 border-b border-border bg-background print:hidden">
-        <div className="mx-auto flex min-h-[calc(var(--menu)-1px)] max-w-7xl items-center justify-between gap-1 px-6 md:gap-11 lg:px-10">
-          <Link ref={name} href={home} className="font-serif text-xl tracking-tight min-[20rem]:truncate">
+        <div className="mx-auto flex min-h-[calc(var(--menu)-1px)] max-w-7xl items-center justify-between gap-1 px-6 enlarged:px-3 md:gap-11 lg:px-10">
+          <Link ref={name} href={home} className={siteNameLook}>
             {siteName}
           </Link>
           {!signingIn && (
@@ -88,7 +88,7 @@ function Bar({ siteName, path, menu }: { siteName: string; path: string; menu: A
             focusBack(menuButton, name);
           }}
           foot={({ follow }) => (
-            <div className="mx-auto w-full max-w-7xl px-6 pb-7 text-[17px]">
+            <div className="mx-auto w-full max-w-7xl px-6 enlarged:px-3 pb-7 text-[1.0625rem]">
               {menu.viewSite && (
                 <Link href="/" onClick={follow} className="flex min-h-13 items-center">
                   View the site

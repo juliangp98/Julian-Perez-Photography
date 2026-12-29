@@ -42,13 +42,13 @@ function ProjectLine({
   return (
     <Link href={href} className="group/line flex flex-col gap-x-8 gap-y-2.5 py-4.5 sm:flex-row sm:items-center sm:justify-between">
       <span className="min-w-0">
-        <span className="block font-serif text-[22px] leading-snug text-balance wrap-break-word transition group-hover/line:text-accent-text">
+        <span className="block font-serif text-[1.375rem] leading-snug text-balance wrap-break-word transition group-hover/line:text-accent-text">
           {name}
         </span>
         {detail && <span className="block text-muted">{detail}</span>}
       </span>
       <span className="grid shrink-0 gap-2 sm:w-45 sm:justify-items-end">
-        <span className="text-[15px] text-muted">{status}</span>
+        <span className="text-[0.9375rem] text-muted">{status}</span>
         <StageBar stage={stage} />
       </span>
     </Link>
@@ -91,7 +91,7 @@ export function BookingCard({
   const headingId = `booking-${id}`;
   return (
     <article aria-labelledby={headingId} className={card}>
-      <h2 id={headingId} className="font-serif text-[26px] leading-tight text-balance wrap-break-word">
+      <h2 id={headingId} className="font-serif text-[1.625rem] leading-tight text-balance wrap-break-word">
         <Link href={`/portal/bookings/${id}`} className="block pt-5 pb-3.5 transition hover:text-accent-text">
           {label}
         </Link>
@@ -116,7 +116,7 @@ export function BookingCard({
 // The gold words over a group of cards, with a line out to the edge.
 export function CardsDivider({ children }: { children: ReactNode }) {
   return (
-    <h2 className="flex items-center gap-4 text-[15px] font-medium text-accent-text after:h-px after:flex-1 after:bg-rule">
+    <h2 className="flex items-center gap-4 text-[0.9375rem] font-medium text-accent-text after:h-px after:flex-1 after:bg-rule">
       {children}
     </h2>
   );

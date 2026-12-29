@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { STORE_KEY, STORE_SECRET, STORE_URL, storeBin, storeRefusal } from "./support/own-store";
 import { hasTestStore } from "./support/fixtures";
-import { testStore } from "./support/test-store";
+import { freeDay, testStore } from "./support/test-store";
+import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // The suite's own client store (support/own-store.ts and store-server.mjs):
 // how a computer runs one, that CI never goes without, that no run is given a
@@ -14,6 +15,14 @@ import { testStore } from "./support/test-store";
 
 const ROOT = join(__dirname, "..", "..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+
+test("a day for a test's own project is no other's: each worker counts up through days of its own", () => {
+  const taken = Array.from({ length: 50 }, (_, worker) => Array.from({ length: 300 }, () => freeDay(worker))).flat();
+  expect(new Set(taken).size).toBe(15_000);
+  // Past the days specs name, and a day 20,000 before any of them is past.
+  expect(taken.every((day) => day >= shiftDay(studioToday(), { days: 5000 }))).toBe(true);
+  expect(taken.every((day) => shiftDay(day, { days: -20_000 }) < studioToday())).toBe(true);
+});
 
 test("the programs are used when all four are here, Docker otherwise, and neither is said", () => {
   const having = (...paths: string[]) => (path: string) => paths.includes(path);

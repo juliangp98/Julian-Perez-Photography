@@ -229,12 +229,12 @@ export const siteSettings = defineType({
       title: "Google Business Profile public link",
       type: "url",
       description:
-        "Where the link to all your Google reviews goes: beside the reviews on Home, the inquiry page and the Client portal page. A blank box keeps the site's own link.",
+        "Where the link to all your Google reviews goes: beside the reviews on Home, the inquiry page and the Client portal page, and wherever a client is asked for a review, in their portal and in your emails. A blank box keeps the site's own link.",
     }),
     defineField({
       name: "testimonials",
       description:
-        "Manually curated reviews — fallback when the Google Places API isn't reachable (Julian's business profile is service-area, no published address).",
+        "Reviews you picked yourself. The site shows these when it can't get the ones on Google.",
       type: "array",
       of: [
         {

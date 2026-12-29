@@ -256,11 +256,12 @@ const IDS_PER_READ = 100;
 
 // The bookings among these ids (blanks, repeats and ids that aren't one
 // left out), by id, with their contracts, payments and terms when `money`
-// says who they're read for. Empty before the table exists.
+// says who they're read for, by a request of its own when given a `signal`
+// (surprisesAmong). Empty before the table exists.
 export async function listBookings(
   ids: readonly (string | null | undefined)[],
   route = STORE_ROUTE,
-  options: Pick<ReadOptions, "money"> = {},
+  { signal, ...options }: Pick<ReadOptions, "money"> & { signal?: AbortSignal } = {},
 ): Promise<Map<string, BookingRow>> {
   const out = new Map<string, BookingRow>();
   const wanted = [...new Set(ids.filter((id): id is string => !!id && isRecordId(id)))];
@@ -268,7 +269,12 @@ export async function listBookings(
   const chunks: string[][] = [];
   for (let i = 0; i < wanted.length; i += IDS_PER_READ) chunks.push(wanted.slice(i, i + IDS_PER_READ));
   const results = await Promise.all(
-    chunks.map((chunk) => readBookings(options, route, (select) => db().from(TABLE).select(select).in("id", chunk))),
+    chunks.map((chunk) =>
+      readBookings(options, route, (select) => {
+        const read = db().from(TABLE).select(select).in("id", chunk);
+        return signal ? read.abortSignal(signal) : read;
+      }),
+    ),
   );
   for (const { data, error } of results) {
     if (tableMissing(error, route)) return new Map();
@@ -346,7 +352,9 @@ export async function bookingViewFrom(
 // (isSurprise in src/lib/bundles.ts, over the project's whole booking): what
 // every read made for a person takes (SurpriseCheck in src/lib/clients.ts), so
 // a partner's portal, files, thread, forms and sign-in never reach one. It
-// never throws. A read that fails is tried once more. A project that still
+// never throws. A read that fails is tried once more, as a request of its own:
+// while a page is drawn, Next answers a read asked twice from the first one's
+// answer, the failed one too, unless it carries a signal. A project that still
 // can't be read, or whose booking can't, is named as `unread`, so a failed
 // read leaves the partner out like a surprise does; the failure is reported at
 // warning. While the bookings table is missing, the projects that share a
@@ -355,19 +363,21 @@ export async function surprisesAmong(projectIds: readonly string[], route = STOR
   const wanted = [...new Set(projectIds)];
   if (!wanted.length) return new Map();
   try {
-    return await readSurprises(wanted, route).catch(() => readSurprises(wanted, route));
+    return await readSurprises(wanted, route).catch(() =>
+      readSurprises(wanted, route, new AbortController().signal),
+    );
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "surprise" }, level: "warning" });
     return new Map(wanted.map((id) => [id, "unread"] as const));
   }
 }
 
-async function readSurprises(wanted: readonly string[], route: string): Promise<Surprises> {
-  const rows = new Map((await listSurpriseRows("id", wanted)).map((r) => [r.id, r]));
+async function readSurprises(wanted: readonly string[], route: string, signal?: AbortSignal): Promise<Surprises> {
+  const rows = new Map((await listSurpriseRows("id", wanted, signal)).map((r) => [r.id, r]));
   const bookingIds = [...rows.values()].map((r) => r.bundleId).filter((id): id is string => !!id);
   const [bookings, members] = await Promise.all([
-    listBookings(bookingIds, route, { money: "client" }),
-    listSurpriseRows("bundle_id", bookingIds),
+    listBookings(bookingIds, route, { money: "client", signal }),
+    listSurpriseRows("bundle_id", bookingIds, signal),
   ]);
   const found = new Map<string, "surprise" | "unread">();
   for (const id of wanted) {

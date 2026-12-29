@@ -1,13 +1,16 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
+import type { Forwarded, Receiver } from "./support/csp-forward";
+import { runScript } from "./support/run-script";
 import { CSP_REPORT_MAX_BYTES } from "../../sentry.shared";
 
 // /api/csp-report, the report-uri of the site's report-only CSP
 // (next.config.ts). A browser posts each violation as application/csp-report;
 // the route scrubs it and answers 204. What the scrub keeps and what the
 // forward to Sentry carries are checked without a server in
-// sentry-scrub.spec.ts; the suite's Sentry is off, so nothing is forwarded
-// here. A body that isn't a report is a 400, and one over the cap a 413,
+// sentry-scrub.spec.ts; the suite's Sentry is off, so the site it runs forwards
+// nothing, and the forward itself is run in a script with Sentry on
+// (support/csp-forward.ts). A body that isn't a report is a 400, and one over the cap a 413,
 // whether its length is declared or it arrives as a stream with none. Each
 // test posts from an address of its own, so the route's rate limit never
 // carries over from one to the next.
@@ -85,4 +88,31 @@ test("a streamed report over the size cap is a 413", async ({ baseURL }) => {
   const res = await fetch(new URL("/api/csp-report", baseURL), init);
   expect(res.status).toBe(413);
   expect(await res.json()).toEqual({ error: "Too large." });
+});
+
+test("the forward to Sentry carries the scrubbed report, and a refusal or a silence is reported at warning", async () => {
+  const receivers: Receiver[] = ["takes it", "refuses it", "never answers"];
+  const [taken, refused, silent] = await runScript<Forwarded[]>("csp-forward", { report, receivers });
+
+  // Whatever the endpoint does, the browser is answered the same.
+  expect([taken.status, refused.status, silent.status]).toEqual([204, 204, 204]);
+  for (const sent of [taken, refused, silent]) {
+    expect(sent.url).toMatch(/^https:\/\/[^/]+\/api\/\d+\/security\/\?sentry_key=\w+$/);
+    expect(sent.headers).toEqual({ "Content-Type": "application/csp-report", "User-Agent": "A visitor's browser" });
+    expect(JSON.parse(sent.body)["csp-report"]).toMatchObject({
+      "document-uri": "http://localhost:3100/",
+      "blocked-uri": "https://example.com/",
+    });
+    expect(sent.body).not.toContain("probe");
+    expect(sent.waits).toEqual([5_000]);
+  }
+
+  expect(taken.reports).toEqual([]);
+  expect(refused.reports.map((r) => [r.level, r.tags, r.errors])).toEqual([
+    ["warning", { route: "csp-report", stage: "forward", status: "403" }, ["Error: Sentry's security endpoint answered 403."]],
+  ]);
+  expect(silent.reports.map((r) => [r.level, r.tags])).toEqual([
+    ["warning", { route: "csp-report", stage: "forward", status: "none" }],
+  ]);
+  expect(silent.reports[0].errors.join()).toContain("TimeoutError");
 });

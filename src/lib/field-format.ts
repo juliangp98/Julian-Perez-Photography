@@ -241,16 +241,23 @@ function zoneOffset(t: number): number {
   return wall - Math.floor(t / 1000) * 1000;
 }
 
+// The moment a clock in the studio's zone read `wall`, that reading given as
+// if it were UTC. The offset is read twice, so it holds on a day the clocks
+// change. NaN for a reading that isn't one.
+export function studioMoment(wall: number): number {
+  if (Number.isNaN(wall)) return NaN;
+  let t = wall;
+  for (let i = 0; i < 2; i++) t = wall - zoneOffset(t);
+  return t;
+}
+
 // The last moment of a studio day (`yyyy-MM-dd`) as an ISO time, or "" for
 // a value that isn't a day: the next day's midnight in the studio's zone,
-// less a millisecond. The offset is read twice, so a day the clocks change
-// on still ends at its own midnight.
+// less a millisecond.
 export function studioDayEnd(day: string): string {
   const m = day.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return "";
-  const midnight = Date.UTC(+m[1], +m[2] - 1, +m[3] + 1);
-  let t = midnight;
-  for (let i = 0; i < 2; i++) t = midnight - zoneOffset(t);
+  const t = studioMoment(Date.UTC(+m[1], +m[2] - 1, +m[3] + 1));
   return Number.isNaN(t) ? "" : new Date(t - 1).toISOString();
 }
 

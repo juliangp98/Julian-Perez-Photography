@@ -3,7 +3,7 @@
 // reaches a server page as a reference, and its class would be missing with no
 // error.
 
-const WORD = "inline-flex min-h-11 items-center text-[15px] transition";
+const WORD = "inline-flex min-h-11 items-center text-[0.9375rem] transition";
 
 // A phone has no pointer to hover with, so a press shows as `active:`.
 const LINK = `${WORD} gap-1.5 hover:text-foreground active:text-foreground`;
@@ -14,6 +14,10 @@ export const quietLink = `${LINK} text-muted`;
 // The same in gold, for a way on to more of what was just shown. A color added
 // to `quietLink` by a caller would lose to its own.
 export const goldLink = `${LINK} text-accent-text`;
+
+// The site's name in the bar, on one line from 20rem (Nav). Much enlarged on a
+// phone it takes two, no larger than leaves room beside them for Menu.
+export const siteNameLook = "font-serif text-xl tracking-tight min-[20rem]:truncate enlarged:text-[min(1.25rem,9.6vw)]";
 
 // Words that open something, where they stand in a sentence or name a row.
 export const textLink =

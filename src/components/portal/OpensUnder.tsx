@@ -48,7 +48,7 @@ export default function OpensUnder({
       </div>
       <section id={id} aria-label={`${title}${ofSession(name)}`} hidden={!open} className="mt-3 mb-4 print:hidden">
         <Panel>
-          <Title className="font-serif text-[21px] leading-snug">{title}</Title>
+          <Title className="font-serif text-[1.3125rem] leading-snug">{title}</Title>
           {children}
         </Panel>
       </section>

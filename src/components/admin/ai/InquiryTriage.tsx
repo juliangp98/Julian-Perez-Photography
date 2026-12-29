@@ -88,7 +88,7 @@ export default function InquiryTriage({
           <p className="leading-relaxed">{triage.summary}</p>
 
           {(triage.fitReason || triage.urgencyReason) && (
-            <ul className="space-y-1 text-[15px] text-muted">
+            <ul className="space-y-1 text-[0.9375rem] text-muted">
               {triage.fitReason && <li>Fit: {triage.fitReason}</li>}
               {triage.urgencyReason && <li>Timing: {triage.urgencyReason}</li>}
             </ul>

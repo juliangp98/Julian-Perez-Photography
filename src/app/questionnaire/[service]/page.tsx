@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import {
-  QUESTIONNAIRES,
   formAtPrices,
   getQuestionnaire,
 } from "@/lib/questionnaires";
@@ -16,10 +15,6 @@ import { pageMetadata } from "@/lib/page-metadata";
 import Label from "@/components/ui/Label";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 import { pageBox } from "@/components/ui/page-spacing";
-
-export function generateStaticParams() {
-  return Object.keys(QUESTIONNAIRES).map((service) => ({ service }));
-}
 
 export async function generateMetadata({
   params,
@@ -104,7 +99,7 @@ export default async function QuestionnairePage({
           {svc && (
             <Label tone="gold">{svc.title}</Label>
           )}
-          <h1 className="mt-3 font-serif text-4xl">{q.title}</h1>
+          <h1 className="mt-3 font-serif title-36 leading-[calc(2.5/2.25)]">{q.title}</h1>
           <p className="mt-5 text-muted">{q.intro}</p>
         </div>
 
