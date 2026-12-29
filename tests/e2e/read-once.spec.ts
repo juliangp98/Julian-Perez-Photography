@@ -539,6 +539,16 @@ test.describe("on the pages", () => {
     expect((await db.from("client_messages").insert(rows(engagement, "LONG-ENG", 600, 1000))).error).toBeNull();
     const ends = ["LONG-WED-0.", "LONG-WED-599.", "LONG-ENG-0.", "LONG-ENG-599."];
     expect(await held(await portalRequest(avery.email), portal(booking), ends)).toEqual(ends);
+
+    // One project alone, whose oldest rows are ones the couple don't see.
+    const alone = await session(adminRequest, "family", avery, sam, { days: 300 });
+    const failed = rows(alone, "LONG-NOT", 200, 3000).map((r) => ({ ...r, status: "failed" }));
+    expect((await db.from("client_messages").insert(failed)).error).toBeNull();
+    for (const [from, word] of [[2000, "LONG-ONE"], [1000, "LONG-TWO"]] as const) {
+      expect((await db.from("client_messages").insert(rows(alone, word, 450, from))).error).toBeNull();
+    }
+    const all = ["LONG-NOT-0.", "LONG-ONE-0.", "LONG-ONE-449.", "LONG-TWO-0.", "LONG-TWO-449."];
+    expect(await held(await portalRequest(avery.email), `/portal/projects/${alone}`, all)).toEqual(all.slice(1));
   });
 
   test("each page reads a booking's rows this many times", async ({ adminRequest, portalRequest }) => {
