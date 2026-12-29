@@ -262,11 +262,18 @@ suspected of being exposed, and as part of a quarterly audit.
       header, files are opened one at a time, and none is started after 40
       seconds. A picture is redrawn, so where it was taken never comes
       with it. From another PDF come the page's drawing and the marks on it,
-      never a link, a script, an attached file or a form's button
-      (`src/lib/pdf/files.ts`); what's inside that PDF's own pictures stays
-      as it is. A PDF that asks for a password isn't opened. Nothing is
-      kept, and a failure is reported by the kind of file, never its name or
-      address. Keep `sharp`, `@cantoo/pdf-lib` and `heic-decode` current:
+      never a link, a script, an attached file, a form's button or what the
+      page carries for the program that made it (`src/lib/pdf/files.ts`);
+      what's inside that PDF's own pictures stays as it is. A PDF that asks
+      for a password isn't opened; one locked only against changes is, as
+      it is anywhere. One made to swell is left off before it fills the
+      server's memory: what it unpacks to, a drawing each time it's named
+      and the lists it keeps its objects in, comes under one ceiling of 100
+      MB, measured as it's unpacked (`src/lib/pdf/ceiling.ts`). The library
+      unpacks those lists itself, so that file stands in for two of its
+      readers: `shoot-plan-files.spec.ts` opens a PDF of each sort, and an
+      update of `@cantoo/pdf-lib` waits for it to pass. Nothing is kept, and
+      a failure is reported by the kind of file, never its name or address. Keep `sharp`, `@cantoo/pdf-lib` and `heic-decode` current:
       they read what strangers can send through a form.
 - [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're
       read only by the owner and by the client's or partner's one-project
