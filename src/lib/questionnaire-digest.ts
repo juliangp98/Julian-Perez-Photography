@@ -8,8 +8,12 @@
 // second photographer's answers (`shootAnswers`). An answer that lists uploaded
 // files (`fileAnswers`) is never shown as its stored JSON: the digest names the
 // files, and the read-out lists them, each linked through the file route when a
-// project is given. Server-safe — pulls the schema from `questionnaires.ts` to
-// resolve field ids back to human labels.
+// project is given. A question the form no longer asks reads like the others,
+// under its old label and at the end of its old section (`readSections` in
+// src/lib/retired-questions.ts), but for an old name's answer the client has
+// given again since (`withoutReplaced`), and an answer is given in the words it
+// was saved in, though its choice has others now. Server-safe: it pulls the schema
+// from `questionnaires.ts` to resolve field ids back to human labels.
 
 import {
   answerLabel,
@@ -19,6 +23,7 @@ import {
   type FileAnswer,
   type Questionnaire,
 } from "./questionnaires";
+import { readSections, withoutReplaced } from "./retired-questions";
 import { fileHref, isPrivateBlobUrl } from "./uploads";
 
 const MAX_DIGEST_CHARS = 12_000;
@@ -60,8 +65,8 @@ const REFERRAL_IDS = new Set(["referral", "referralOther"]);
 // without how they found Julian), or null when the snapshot can't be parsed
 // into a non-empty set of answers (so callers can no-op cleanly). `forShoot`
 // is for what goes on the shoot plan, which holds nothing about the booking
-// itself and no answer the form doesn't list: both are left out, and so is how
-// they found him.
+// itself and no answer the form neither asks nor used to: both are left out,
+// and so is how they found him.
 export function buildAnswerDigest(
   serviceType: string | undefined,
   snapshot: string,
@@ -75,7 +80,7 @@ export function buildAnswerDigest(
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    answers = parsed as Record<string, unknown>;
+    answers = withoutReplaced(serviceType ?? "", parsed as Record<string, unknown>);
   } catch {
     return null;
   }
@@ -86,7 +91,7 @@ export function buildAnswerDigest(
   const lines: string[] = [];
 
   if (q) {
-    for (const section of q.sections) {
+    for (const section of readSections(q)) {
       const sectionLines: string[] = [];
       for (const field of section.fields) {
         if (leftOut(field.id, field.type, field.booking)) {
@@ -109,7 +114,7 @@ export function buildAnswerDigest(
     }
   }
 
-  // Answers the schema doesn't list: by their own label, or by key.
+  // Answers the form neither asks nor used to: by their own label, or by key.
   const extras: string[] = [];
   for (const [key, raw] of forShoot ? [] : Object.entries(answers)) {
     if (used.has(key) || leftOut(key)) continue;
@@ -157,7 +162,7 @@ export function buildAnswerGroups(
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    answers = parsed as Record<string, unknown>;
+    answers = withoutReplaced(serviceType ?? "", parsed as Record<string, unknown>);
   } catch {
     return null;
   }
@@ -173,7 +178,7 @@ export function buildAnswerGroups(
   const groups: AnswerGroup[] = [];
 
   if (q) {
-    for (const section of q.sections) {
+    for (const section of readSections(q)) {
       const items: AnswerItem[] = [];
       for (const field of section.fields) {
         const fileAnswer = files.get(field.id);
@@ -195,7 +200,7 @@ export function buildAnswerGroups(
     }
   }
 
-  // Answers the schema doesn't list: by their own label, or by key.
+  // Answers the form neither asks nor used to: by their own label, or by key.
   const extras: AnswerItem[] = [];
   for (const [key, raw] of Object.entries(answers)) {
     if (used.has(key)) continue;
@@ -213,11 +218,11 @@ export function buildAnswerGroups(
   return groups.length ? groups : null;
 }
 
-// The answers a second photographer reads: the snapshot with only the fields
-// of the service's own questionnaire that are about the shoot. Fields marked
-// `booking` (the package, add-ons, booked or still deciding) or `confidential`
-// (asked with a promise that nothing is shared) are left out, and so is any key
-// the questionnaire doesn't know. Returns undefined when there is
+// The answers a second photographer reads: the snapshot with only the questions
+// of the service's own questionnaire, asked now or once, that are about the
+// shoot. Ones marked `booking` (the package, add-ons, booked or still deciding)
+// or `confidential` (asked with a promise that nothing is shared) are left out,
+// and so is any key the questionnaire doesn't know. Returns undefined when there is
 // nothing safe to hand over (no questionnaire for the service, or a snapshot
 // that isn't a JSON object).
 export function shootAnswers(
@@ -232,12 +237,12 @@ export function shootAnswers(
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return undefined;
     }
-    answers = parsed as Record<string, unknown>;
+    answers = withoutReplaced(serviceType ?? "", parsed as Record<string, unknown>);
   } catch {
     return undefined;
   }
   const kept: Record<string, unknown> = {};
-  for (const section of q.sections) {
+  for (const section of readSections(q)) {
     for (const field of section.fields) {
       if (!field.booking && !field.confidential && field.id in answers) kept[field.id] = answers[field.id];
     }

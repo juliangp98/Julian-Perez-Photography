@@ -12,7 +12,17 @@ import { createHash } from "node:crypto";
 import { snapshotAnswers } from "./project-files";
 import { firstName } from "./project-name";
 import { formatVal } from "./questionnaire-digest";
-import { answerLabel, evaluateShowIf, isAnswerEmpty, listQuestionnaires, type Field } from "./questionnaires";
+import {
+  answerLabel,
+  conditionsOf,
+  evaluateShowIf,
+  inTodaysWords,
+  isAnswerEmpty,
+  listQuestionnaires,
+  type Field,
+  type Questionnaire,
+} from "./questionnaires";
+import { readSections } from "./retired-questions";
 import {
   NOT_ASKED,
   SHARING_ANSWERS,
@@ -37,18 +47,21 @@ export type SharingSaid = { kind: "yes" | "no" | "limits"; lines: SharingLine[];
 
 const print = (parts: unknown) => createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22);
 
-// The sharing questions of every form, each once. A project whose service
-// changed after they answered still holds the answers to the form it had.
-let questions: Field[] | undefined;
-const sharingQuestions = () =>
-  (questions ??= [
-    ...new Map(
-      listQuestionnaires()
-        .flatMap((q) => q.sections.flatMap((s) => s.fields))
-        .filter((f) => f.sharing)
-        .map((f) => [f.id, f]),
-    ).values(),
-  ]);
+// The sharing questions of every form, each once with the form it's on: the ones
+// asked now, then the ones no longer asked, since a no given to one still holds.
+// A project whose service changed after they answered still holds the answers
+// to the form it had.
+type Asked = { field: Field; form: Questionnaire };
+let questions: Asked[] | undefined;
+function sharingQuestions(): Asked[] {
+  if (questions) return questions;
+  const forms = listQuestionnaires();
+  const on = (sectionsOf: (form: Questionnaire) => Questionnaire["sections"]) =>
+    forms.flatMap((form) => sectionsOf(form).flatMap((s) => s.fields.filter((f) => f.sharing).map((field) => ({ field, form }))));
+  const asked = new Map(on((form) => form.sections).map((q) => [q.field.id, q]));
+  for (const q of on(readSections)) if (!asked.has(q.field.id)) asked.set(q.field.id, q);
+  return (questions = [...asked.values()]);
+}
 
 // "None" in a box that asks for limits is no limit, however it's put. The whole
 // answer has to say so: "Nothing with my ex in it" is one.
@@ -71,17 +84,19 @@ const kindOf = (text: string): SharingSaid["kind"] =>
 // that opens it has a yes or a no now. One whose opener has no answer in this
 // set (what's left of a set waiting for review), or has one the form has since
 // reworded, still counts, as in closedIn (questionnaire-merge.ts).
-function leftOver(f: Field, answers: Record<string, unknown>): boolean {
-  if (!f.showIf || evaluateShowIf(f.showIf, answers as Record<string, string>)) return false;
-  return kindOf(formatVal(answers[f.showIf.id])) !== "limits";
+function leftOver({ field, form }: Asked, answers: Record<string, unknown>): boolean {
+  const now = inTodaysWords(form, answers) as Record<string, string>;
+  return conditionsOf(field.showIf).some(
+    (clause) => !evaluateShowIf(clause, now) && kindOf(formatVal(answers[clause.id])) !== "limits",
+  );
 }
 
 // What these answers say about sharing, or null when they say nothing.
 export function sharingSaid(snapshot: string | undefined): SharingSaid | null {
   const answers = snapshotAnswers(snapshot);
   const said = sharingQuestions()
-    .filter((f) => !isAnswerEmpty(f.type, answers[f.id]) && !leftOver(f, answers))
-    .map((f) => ({ field: f, text: formatVal(answers[f.id]) }))
+    .filter((q) => !isAnswerEmpty(q.field.type, answers[q.field.id]) && !leftOver(q, answers))
+    .map(({ field }) => ({ field, text: formatVal(answers[field.id]) }))
     .filter(({ field, text }) => text && (field.type === "radio" || !NO_LIMIT.test(text)));
   if (!said.length) return null;
   const kinds = said.map(({ field, text }) => (field.type === "radio" ? kindOf(text) : "limits"));

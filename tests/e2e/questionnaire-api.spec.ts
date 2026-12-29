@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
@@ -18,6 +18,7 @@ import {
 import { STUDIO_TIME_ZONE, formatHumanDate } from "../../src/lib/field-format";
 import { answerLabel, fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
 import { siblingForm } from "../../src/lib/questionnaire-bundles";
+import { retiredOn } from "../../src/lib/retired-questions";
 import { fileKey } from "../../src/lib/uploads";
 import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 
@@ -1312,6 +1313,55 @@ test.describe("answers onto a project that has some", () => {
     ];
     expect(sendsTo(toOthers, p.email).length).toBeGreaterThan(0);
     expect(JSON.stringify([reply, toOthers])).not.toContain("Millpond");
+  });
+
+  test("questionnaire: an answer to a question the form no longer asks, there from before or sent by a page opened before it went, reads in words in the alert, on the hub and in the portal, and a second photographer never reads one about the booking", async ({
+    adminRequest,
+    adminPage,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    test.slow();
+    const [hall, addOn] = ["E2E the old mill, 4 Mill Lane", "Yes, for the big group"];
+    const p = await sentBefore(adminRequest, "Joined retired", { serviceType: "family-celebrations", answers: { venue: hall } });
+    const res = await submit(keyless, fromLink(p, { secondShooter: addOn }));
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await answersOn(p.id)).toEqual({ ...p.stored, secondShooter: addOn });
+
+    // What changed, then every answer where its question stood.
+    const [venue, second] = ["venue", "secondShooter"].map((id) => retiredOn("family-celebrations").find((q) => q.id === id)!.label);
+    const alert = await lastAlert(fakes);
+    const text = String(alert?.body?.text);
+    expect(text).toContain(`Changed since June 3:\n\n${second}:\n  Was: not answered\n  Now: ${addOn}\n`);
+    const [about, coverage] = ["ABOUT THE CELEBRATION", "COVERAGE"].map((title) => text.split(`── ${title} ──`)[1]?.split("── ")[0]);
+    // The venue was answered again under today's name, so that one stands.
+    expect(about).toContain(`${labelOf("family-celebrations", "venueName")}:\n  ${p.stored.venueName}\n`);
+    expect(coverage).toContain(`${second}:\n  ${addOn}\n`);
+    for (const words of [second, addOn]) expect(String(alert?.body?.html), words).toContain(words);
+    expect(JSON.stringify(alert?.body)).not.toContain(hall);
+    expect(text).not.toMatch(/^(venue|secondShooter):/m);
+
+    const helper = stampedAddress("joined retired second");
+    const grant = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: p.id, email: helper, sendInvite: false },
+    });
+    expect(grant.status()).toBe(200);
+    // On its own the old name's answer still reads.
+    const alone = without({ ...p.stored, secondShooter: addOn }, "venueName");
+    await patchProject(p.id, { questionnaire_snapshot: JSON.stringify(alone) });
+    // Each answer beside its question, on the page or folded away.
+    const read = async (page: Page) =>
+      page.locator("dl > div").evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
+    await adminPage.goto(`/admin/projects/${p.id}`);
+    expect(await read(adminPage)).toEqual(expect.arrayContaining([[venue, hall], [second, addOn]]));
+    const client = await portalPage(p.email);
+    await client.goto(`/portal/projects/${p.id}`);
+    expect(await read(client)).toEqual(expect.arrayContaining([[venue, hall], [second, addOn]]));
+    const theirs = await portalPage(helper);
+    await theirs.goto(`/portal/projects/${p.id}`);
+    expect(await read(theirs)).toContainEqual([venue, hall]);
+    expect(await theirs.content()).not.toContain(addOn);
   });
 
   test("questionnaire: an answer emptied stays when the form came from the link, and goes when they saw it signed in", async ({

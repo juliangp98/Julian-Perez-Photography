@@ -8,13 +8,13 @@
 //
 // Only the server loads this file: it holds every form and reads the price
 // list. The page hands the browser its one form, and what the browser needs to
-// run it is in questionnaire-rules.ts, passed on here for the server.
+// run it is in questionnaire-rules.ts, passed on here for the server. A question
+// a form stops asking moves to retired-questions.ts, where its answers' words are
+// kept.
 
 import type { Package, ServiceSlug } from "./types";
 import { earlierPrices, keepsEarlierPrices } from "./price-history";
 import {
-  evaluateShowIf,
-  isAnswerEmpty,
   parseFiles,
   type Field,
   type Questionnaire,
@@ -22,6 +22,7 @@ import {
   type Section,
   type UploadedFile,
 } from "./questionnaire-rules";
+import { RETIRED_QUESTIONS, readSections } from "./retired-questions";
 import { services } from "./services-data";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
@@ -3762,18 +3763,23 @@ export function getQuestionnaire(slug: string): Questionnaire | undefined {
 }
 
 // What an answer is called wherever it's read back (the alert, the project
-// page, the portal, the AI's digest).
+// page, the portal, the AI's digest), to a question a form asks or used to.
 export const answerLabel = (field: Field): string => field.readAs ?? field.label;
 
-// The same for an answer no form lists as a question of its own: the detail
-// beside how they found Julian (ReferralField), and a question no longer
-// asked.
-const UNLISTED_ANSWERS = new Map([
-  ["referralOther", "More on how you found me"],
-  ["secondShooter", "Adding the second-shooter add-on for broader coverage of a large group?"],
-]);
+// The detail beside how they found Julian (ReferralField), which no form lists
+// as a question of its own.
+const REFERRAL_DETAIL = "referralOther";
 
-export const unlistedAnswerLabel = (key: string): string => UNLISTED_ANSWERS.get(key) ?? key;
+// The same for an answer the project's own form neither asks nor used to
+// (readSections in retired-questions.ts reads those): the detail above, and one
+// from before the project's service changed, which has its old label when a form
+// retired it and none asks it now. Any other goes by its name.
+export function unlistedAnswerLabel(key: string): string {
+  if (key === REFERRAL_DETAIL) return "More on how you found me";
+  const gone = Object.values(RETIRED_QUESTIONS).flat().find((question) => question.id === key);
+  const asked = () => Object.values(QUESTIONNAIRES).some((q) => q.sections.some((s) => s.fields.some((f) => f.id === key)));
+  return gone && !asked() ? answerLabel(gone) : key;
+}
 
 // The form as a project created then shows it: with the prices it began under
 // in its help lines (src/lib/price-history.ts). The lines it doesn't show come
@@ -3802,55 +3808,26 @@ export function resolvePackageOptions(slug: string): string[] {
 }
 
 // ----------------------------------------------------------------------------
-// Visibility evaluation
-// ----------------------------------------------------------------------------
-
-// Returns the sections that should currently be shown given the form state.
-export function visibleSectionsFor(
-  q: Questionnaire,
-  state: Record<string, string | string[] | undefined>,
-): Section[] {
-  return q.sections.filter((s) => evaluateShowIf(s.showIf, state));
-}
-
-// ----------------------------------------------------------------------------
 // Answers
 // ----------------------------------------------------------------------------
 
-// The first required question left unanswered, in the order the form shows
-// them, among the sections and fields visible for these answers; null when
-// every one has an answer. The form's checks, the submit route and the plan
-// PDF route all ask this.
-export function missingRequired(
-  q: Questionnaire,
-  answers: Record<string, string | string[] | undefined>,
-): { section: Section; field: Field } | null {
-  for (const section of visibleSectionsFor(q, answers)) {
-    for (const field of section.fields) {
-      if (!field.required || !evaluateShowIf(field.showIf, answers)) continue;
-      if (isAnswerEmpty(field.type, answers[field.id])) return { section, field };
-    }
-  }
-  return null;
-}
-
-// One answer that lists uploaded files, under its field's label (or its key,
-// for an answer the questionnaire doesn't declare).
+// One answer that lists uploaded files, under its question's label, one no
+// longer asked included (or its key, for any other answer).
 export type FileAnswer = { key: string; label: string; files: UploadedFile[] };
 
-// Every answer that lists uploaded files: each file field of `q` with files,
-// whether its section is shown or not, and any other answer whose value reads
-// as a list of files. The other answers cover extras, such as a snapshot from
-// one service kept on a project of another. The submit check, the file route,
-// the answer read-outs and the owner's email all ask this, so they agree on
-// what a file is.
+// Every answer that lists uploaded files: each question of `q`, or one it no
+// longer asks, with files, whether its section is shown or not, and any other
+// answer whose value reads as a list of files. The other answers cover extras,
+// such as a snapshot from one service kept on a project of another. The submit
+// check, the file route, the answer read-outs and the owner's email all ask
+// this, so they agree on what a file is.
 export function fileAnswers(
   q: Questionnaire | undefined,
   answers: Record<string, unknown>,
 ): FileAnswer[] {
   const found: FileAnswer[] = [];
   const seen = new Set<string>();
-  for (const section of q?.sections ?? []) {
+  for (const section of q ? readSections(q) : []) {
     for (const field of section.fields) {
       if (seen.has(field.id)) continue;
       seen.add(field.id);

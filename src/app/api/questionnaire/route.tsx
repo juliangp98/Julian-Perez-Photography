@@ -82,6 +82,7 @@ export const maxDuration = 60;
 import { render } from "@react-email/components";
 import { answerLabel, getQuestionnaire, isAnswerEmpty, fileAnswers } from "@/lib/questionnaires";
 import { isBlankAnswer, shownSections, type Answers } from "@/lib/questionnaire-merge";
+import { readSections, withoutReplaced } from "@/lib/retired-questions";
 import { answerChanges } from "@/lib/answer-changes";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { fileHref, QUESTIONNAIRE_UPLOAD_PREFIX } from "@/lib/uploads";
@@ -307,7 +308,7 @@ export const POST = defineRoute({
     // What the owner's email shows: the project's answers as they now stand
     // where these joined it, else these. `shown` is the same as a form reads
     // them, which decides the sections and the subject.
-    const said: Answers = capture?.joined?.saved ?? answers;
+    const said: Answers = withoutReplaced(slug, capture?.joined?.saved ?? answers);
     const shown: Answers = capture?.joined?.read ?? shownBy;
     const { settings, serviceName: serviceTitle } = await contentPromise;
     const clientName = textOf(shown, "fullName") || "Unknown client";
@@ -406,7 +407,10 @@ export const POST = defineRoute({
     lines.push(`Submitted: ${submittedAt}`);
     lines.push("");
 
-    for (const section of shownSections(asked, shown)) {
+    // The questions the form shows, then the ones it no longer asks that have an
+    // answer here: one the project has from before, or from a page opened
+    // before the question went.
+    for (const section of readSections({ slug: asked.slug, sections: shownSections(asked, shown) })) {
       const populatedFields = section.fields.filter(
         (f) => !isAnswerEmpty(f.type, said[f.id]),
       );

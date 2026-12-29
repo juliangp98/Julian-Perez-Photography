@@ -35,6 +35,8 @@ import { placeName, placeShown, type Place } from "./place-name";
 import { snapshotAnswers } from "./project-files";
 import { serviceNoun } from "./project-name";
 import { formatVal } from "./questionnaire-digest";
+import { conditionsOf, inTodaysWords } from "./questionnaire-rules";
+import { readSections, underTodaysNames } from "./retired-questions";
 import { shownSections, type Answers } from "./questionnaire-merge";
 import {
   answerLabel,
@@ -209,13 +211,14 @@ const linesOf = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-// The questionnaire's answers in the form's order, each with its home. Never an
-// answer the form doesn't list, one another answer closes (a getting-ready
-// address behind a "No"), or one the table or the form keeps off a plan; on the
-// copy to hand over, only the ones for both. A question whose own decider is
-// blank, or was answered in words the form no longer offers, has nothing
-// closing it, so what was said there still prints. So does an answer to a
-// question the package they picked asks, when the project's is another one now.
+// The questionnaire's answers in the form's order, each with its home, the ones
+// to questions it no longer asks included. Never an answer to one it never
+// asked, one another answer closes (a getting-ready address behind a "No"), or
+// one the table or the form keeps off a plan; on the copy to hand over, only
+// the ones for both. A question whose own decider is blank, or was answered in
+// words the form no longer offers, has nothing closing it, so what was said
+// there still prints. So does an answer to a question the package they picked
+// asks, when the project's is another one now.
 function formAnswers(
   service: QuestionnaireSlug,
   answers: Record<string, unknown>,
@@ -229,16 +232,18 @@ function formAnswers(
     return picks.length > 0 && picks.every((pick) => offered.get(id)?.includes(pick) ?? true);
   };
   const askedOf = (given: Answers) => {
-    const open = <T extends { showIf?: Field["showIf"] }>(part: T): T =>
-      part.showIf && !says(part.showIf.id, given[part.showIf.id]) ? { ...part, showIf: undefined } : part;
+    const open = <T extends { showIf?: Field["showIf"] }>(part: T): T => ({
+      ...part,
+      showIf: { all: conditionsOf(part.showIf).filter((clause) => says(clause.id, given[clause.id])) },
+    });
     const asked = { ...form, sections: form.sections.map((s) => ({ ...open(s), fields: s.fields.map(open) })) };
     return shownSections(asked, given).flatMap((s) => s.fields.map((f) => f.id));
   };
-  const theirs = answers as Answers;
+  const theirs = inTodaysWords(form, answers) as Answers;
   const shown = new Set([...askedOf(theirs), ...(says("package", formPackage) ? askedOf({ ...theirs, package: formPackage ?? "" }) : [])]);
-  return form.sections
+  return readSections(form)
     .flatMap((s) => s.fields)
-    .filter((field) => shown.has(field.id))
+    .filter((field) => shown.has(field.id) || !offered.has(field.id))
     .flatMap((field) => {
       const home = formHome(service, field.id);
       if (!home || home === NEVER || field.booking) return [];
@@ -255,8 +260,8 @@ export function fileQuestions(
   opts: Pick<ShootPlanInput, "full" | "formPackage">,
 ): { field: Field; home: Home; files: UploadedFile[] }[] {
   const service = project.serviceType && hasQuestionnaire(project.serviceType) ? project.serviceType : undefined;
-  const answers = snapshotAnswers(project.questionnaireSnapshot);
   if (!service) return [];
+  const answers = underTodaysNames(service, snapshotAnswers(project.questionnaireSnapshot));
   return formAnswers(service, answers, opts).flatMap(({ field, home }) =>
     field.type === "file" ? [{ field, home, files: parseFiles(answers[field.id]) }] : [],
   );
@@ -270,7 +275,7 @@ const PLACE_BESIDE = 60;
 export function shootPlan(input: ShootPlanInput): ShootPlan {
   const { project, full, made } = input;
   const service = project.serviceType && hasQuestionnaire(project.serviceType) ? project.serviceType : undefined;
-  const answers = snapshotAnswers(project.questionnaireSnapshot);
+  const answers = underTodaysNames(service ?? "", snapshotAnswers(project.questionnaireSnapshot));
   const form = service ? formAnswers(service, answers, { full, formPackage: input.formPackage }) : [];
   // Nothing from the call or the brief is read for the copy to hand over.
   const call = full ? input.call : undefined;

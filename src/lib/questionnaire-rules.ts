@@ -47,10 +47,10 @@ export type FieldType =
   | "package" // one of the service's packages, or "Still deciding"
   | "file"; // uploads to Vercel Blob; value is a JSON-encoded { url, name, size }[]
 
-// Conditional visibility clause used by both fields and sections. Lets a
-// question or an entire section appear/disappear based on the value of another
-// field — most commonly the booked package, so the form can scale to scope
-// (e.g. hide the Reception section when an elopement Mini is selected).
+// One condition of a rule that shows or hides a question or a whole section by
+// the answer to another question, most often the booked package, so the form
+// can scale to scope (e.g. hide the Reception section when an elopement Mini is
+// selected).
 //
 //   equals       — show when parent value === this string
 //   equalsAny    — show when parent value matches any of these strings
@@ -68,6 +68,12 @@ export type ShowIfClause = {
   notEquals?: string;
   notEqualsAny?: string[];
 };
+
+// A question's or a section's rule: one condition, or several that must all
+// hold. How a form follows them, and hides what a hidden question opened, is
+// shownSections in questionnaire-merge.ts, the one rule for the page, the
+// submit's check and every read-out that goes by them.
+export type ShowIf = ShowIfClause | { all: readonly ShowIfClause[] };
 
 // The two names a couple's form asks for: whoever fills it in, then their
 // partner.
@@ -92,7 +98,12 @@ export type Field = {
   // it in place of `help`, or takes it off.
   earlierHelp?: string;
   options?: string[]; // for select / radio / checkbox / package
-  showIf?: ShowIfClause;
+  // Choices whose words changed: the words an answer may have been saved in,
+  // and the choice they are now (inTodaysWords). Rules name today's words.
+  // Never a package's name: those are the service's own, and an old one is
+  // asked again rather than taken for another.
+  reworded?: Readonly<Record<string, string>>;
+  showIf?: ShowIf;
   // About the booking itself (the tier, an add-on, a bundle) rather than the
   // shoot. A second photographer's read of the answers leaves these out.
   booking?: boolean;
@@ -117,7 +128,7 @@ export type Section = {
   title: string;
   description?: string;
   fields: Field[];
-  showIf?: ShowIfClause;
+  showIf?: ShowIf;
 };
 
 export type Questionnaire = {
@@ -141,15 +152,23 @@ export function askedField(field: Field, answers: Record<string, unknown>): Fiel
   return { ...field, label: `${name}'s ${field.named.what}` };
 }
 
-// Single source of truth for showIf semantics — used by the form component
-// (client) and the /api/questionnaire route (server) so visibility logic can't
-// drift between rendering and validation.
+// A rule's conditions: none for no rule, which always shows.
+export function conditionsOf(rule: ShowIf | undefined): readonly ShowIfClause[] {
+  if (!rule) return [];
+  return "all" in rule ? rule.all : [rule];
+}
+
+// Whether a rule holds for these answers, each read as it stands. What a form
+// shows also depends on whether the deciding question shows itself, so ask
+// shownSections (questionnaire-merge.ts) for that.
 export function evaluateShowIf(
-  clause: ShowIfClause | undefined,
+  rule: ShowIf | undefined,
   state: Record<string, string | string[] | undefined>,
 ): boolean {
-  if (!clause) return true;
-  const v = state[clause.id];
+  return conditionsOf(rule).every((clause) => holds(clause, state[clause.id]));
+}
+
+function holds(clause: ShowIfClause, v: string | string[] | undefined): boolean {
   const matches = (target: string): boolean => {
     if (v === undefined) return false;
     return Array.isArray(v) ? v.includes(target) : v === target;
@@ -165,6 +184,23 @@ export function evaluateShowIf(
     return !clause.notEqualsAny.some(matches);
   }
   return true;
+}
+
+// The answers with each choice in the words its form has for it now. An answer
+// is saved as its choice's own words, so one from before they changed is read
+// through this wherever it has to match the form: to tick its choice, to be
+// told apart from another answer, and to satisfy a rule. Where an answer is
+// only read back it stays as it was saved, since those are the words they
+// picked, and today's may say more (a studio that has since become an add-on).
+export function inTodaysWords<A extends Record<string, unknown>>(form: Pick<Questionnaire, "sections">, answers: A): A {
+  const now: Record<string, unknown> = { ...answers };
+  for (const { id, reworded } of form.sections.flatMap((s) => s.fields)) {
+    if (!reworded || !Object.hasOwn(answers, id)) continue;
+    const word = (v: unknown) => (typeof v === "string" && Object.hasOwn(reworded, v) ? reworded[v] : v);
+    const said = answers[id];
+    now[id] = Array.isArray(said) ? [...new Set(said.map(word))] : word(said);
+  }
+  return now as A;
 }
 
 // One uploaded file in a file field's answer. The field's value is these as a

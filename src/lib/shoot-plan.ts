@@ -215,6 +215,11 @@ export const FORM_HOMES: Record<QuestionnaireSlug, Record<string, Entry>> = {
     // Asked with "Nothing here gets shared."
     anythingElse: HIS_ALSO,
     bundleInterest: NEVER,
+    // No longer asked, as celebrations' second shooter isn't. A question that
+    // goes keeps its line here (retired-questions.ts), so an old answer prints.
+    specialEntrance: ALSO,
+    speeches: ALSO,
+    cakeCutting: ALSO,
   },
   "wedding-films": {
     ...EVERY_FORM,
@@ -355,6 +360,7 @@ export const FORM_HOMES: Record<QuestionnaireSlug, Record<string, Entry>> = {
     referral: NEVER,
     anythingElse: ALSO,
     bundleInterest: NEVER,
+    secondShooter: NEVER,
   },
   "corporate-community-events": {
     ...EVERY_FORM,

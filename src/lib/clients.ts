@@ -80,8 +80,10 @@ import { apartLines, detailsApart, type DetailApart } from "@/lib/details-apart"
 import {
   differingAnswers,
   isBlankAnswer,
+  kindsOf,
   leftOfHeld,
   mergeAnswers,
+  onlyAdds,
   type AnswerChange,
   type Answers,
   type Merged,
@@ -3110,7 +3112,8 @@ async function answersNow(id: string): Promise<AnswersNow | undefined> {
 // said then): the set less what those settled, as if it had still been held
 // (heldLeft). An answer that differs from before is one they just gave or took
 // away, but for files and ticked boxes, which may only have been added to: the
-// set loses those only where the project has them. Null when nothing is left.
+// set loses those only where the project has them, a question's the form no
+// longer asks included (kindsOf). Null when nothing is left.
 // The whole set when the project's form isn't the set's, or the answers can't
 // be read again (reported at warning).
 async function leftByNewer(
@@ -3127,11 +3130,9 @@ async function leftByNewer(
   }
   if (!now || !form || now.service !== held.service) return held;
   const [was, saved] = [before, now.answers].map((from) => snapshotAnswers(from ?? undefined) as Answers);
-  const added = new Set(
-    form.sections.flatMap((s) => s.fields).filter((f) => f.type === "file" || f.type === "checkbox").map((f) => f.id),
-  );
+  const typeOf = kindsOf(form, was, saved);
   const settled = [...new Set([...differingAnswers(form, was, saved), ...differingAnswers(form, saved, was)])].filter(
-    (k) => !added.has(k),
+    (k) => !onlyAdds(typeOf(k)),
   );
   const snapshot = heldLeft(held.snapshot, form, { saved, settled });
   return snapshot === null ? null : { ...held, snapshot };

@@ -8,13 +8,16 @@
 // form, and imports the rules alone.
 
 import {
+  conditionsOf,
   evaluateShowIf,
+  inTodaysWords,
   isAnswerEmpty,
   parseFiles,
   type Field,
   type FieldType,
   type Questionnaire,
   type Section,
+  type ShowIf,
   type ShowIfClause,
 } from "./questionnaire-rules";
 
@@ -30,6 +33,19 @@ type Form = Pick<Questionnaire, "sections">;
 
 const fieldsOf = (q: Form): Field[] => q.sections.flatMap((s) => s.fields);
 const typesOf = (q: Form) => new Map<string, FieldType>(fieldsOf(q).map((f) => [f.id, f.type]));
+
+// What kind of question each id is: the form's own word, and for one it doesn't
+// ask, what these answers to it are, the first that says. A page opened before
+// a question went, or a set held since, still has files and ticks for it.
+export function kindsOf(q: Form, ...given: readonly Answers[]): (id: string) => FieldType | undefined {
+  const types = typesOf(q);
+  const told = (value: unknown) => (Array.isArray(value) ? "checkbox" : parseFiles(value).length ? "file" : undefined);
+  return (id) => types.get(id) ?? given.map((answers) => told(answers[id])).find((type) => type !== undefined);
+}
+
+// Whether a new answer of this kind may only add to the one there, as files and
+// ticks do from anyone who wasn't shown those, and never settles the question.
+export const onlyAdds = (type: FieldType | undefined): boolean => type === "file" || type === "checkbox";
 
 // Whether an answer says nothing: none, blank text, an empty list, or a list
 // of no files.
@@ -55,14 +71,14 @@ export function sameAnswer(id: string, a: unknown, b: unknown, type?: FieldType)
   return said(id, a, type) === said(id, b, type);
 }
 
-// The answers the form can show, of those given. A choice it doesn't offer
-// (its option was reworded, a package is no longer sold, or a sibling form
-// asks the same question its own way) shows as nothing picked, can't be taken
-// off, and can hide or show the questions that follow from it. It's left out,
-// and the form asks again. A package question with no choices offers none,
-// rather than taking any.
+// The answers the form can show, of those given, in the words its choices have
+// now (inTodaysWords). A choice it doesn't offer (its option went, a package is
+// no longer sold, or a sibling form asks the same question its own way) shows
+// as nothing picked, can't be taken off, and can hide or show the questions
+// that follow from it. It's left out, and the form asks again. A package
+// question with no choices offers none, rather than taking any.
 export function offeredAnswers(given: Answers, q: Form): Answers {
-  const answers = { ...given };
+  const answers = inTodaysWords(q, given);
   for (const field of fieldsOf(q)) {
     const { id, type } = field;
     const options = type === "package" ? (field.options ?? []) : field.options;
@@ -81,20 +97,29 @@ export function offeredAnswers(given: Answers, q: Form): Answers {
 
 // What the emailed link's form is told of the answers a project has: the
 // questions that must be answered and are (`answered`), and the sections, by
-// title, and follow-up questions, by id, their answers open. Never an answer.
+// title, and follow-up questions, by id, their answers open. Where a rule has
+// several conditions, each one they meet is named by its place ("Album#2",
+// namedConditions), since the visitor may answer one of them here. Never an
+// answer.
 export type KeptOpen = { answered: string[]; sections: string[]; fields: string[] };
 
-// Whether a section or a question shows, by the question that decides it.
-// While that one is blank here, the kept answer decides (`keptOpen`), and a
-// ticked box adds to the ones ticked before.
+// A rule's conditions, each with what KeptOpen calls it.
+function namedConditions(name: string, rule: ShowIf | undefined): [string, ShowIfClause][] {
+  const all = conditionsOf(rule);
+  return all.map((clause, i) => [all.length > 1 ? `${name}#${i + 1}` : name, clause]);
+}
+
+// Whether one condition holds, by the question that decides it. While that one
+// is blank here, the kept answer decides (`keptOpen`), and a ticked box adds to
+// the ones ticked before.
 function opens(
-  clause: ShowIfClause | undefined,
+  clause: ShowIfClause,
   answers: Answers,
   types: Map<string, FieldType>,
   keptOpen: boolean | undefined,
 ): boolean {
   const here = evaluateShowIf(clause, answers);
-  if (!clause || keptOpen === undefined) return here;
+  if (keptOpen === undefined) return here;
   const type = types.get(clause.id);
   if (isBlankAnswer(answers[clause.id], type)) return keptOpen;
   if (type !== "checkbox") return here;
@@ -102,21 +127,26 @@ function opens(
 }
 
 // The sections a form shows with these answers, each with only the questions
-// it shows. A question that's hidden decides nothing, so what follows from it
-// is hidden or shown as if it had no answer. `kept` is the emailed link's word
-// on the answers it doesn't have.
-export function shownSections(q: Form, answers: Answers, kept?: KeptOpen): Section[] {
+// it shows: the one rule for the page, the submit's check, the alert, the plans
+// and the merge. A question that's hidden decides nothing, so what follows from
+// it is hidden or shown as if it had no answer, again and again until nothing
+// changes: a follow-up never outlives the question that opened it. `kept` is
+// the emailed link's word on the answers it doesn't have.
+export function shownSections(q: Form, given: Answers, kept?: KeptOpen): Section[] {
   const types = typesOf(q);
+  const answers = inTodaysWords(q, given);
   let hidden = new Set<string>();
   // One pass for each question that can hide the next, and one that changes
   // nothing.
   for (let pass = 0; ; pass++) {
     const deciding = Object.fromEntries(Object.entries(answers).filter(([id]) => !hidden.has(id)));
-    const open = (clause: ShowIfClause | undefined, keptOpen: boolean | undefined) =>
-      opens(clause, deciding, types, clause && hidden.has(clause.id) ? undefined : keptOpen);
+    const open = (name: string, rule: ShowIf | undefined, met: readonly string[] | undefined) =>
+      namedConditions(name, rule).every(([key, clause]) =>
+        opens(clause, deciding, types, hidden.has(clause.id) ? undefined : met?.includes(key)),
+      );
     const sections = q.sections
-      .filter((s) => open(s.showIf, kept?.sections.includes(s.title)))
-      .map((s) => ({ ...s, fields: s.fields.filter((f) => open(f.showIf, kept?.fields.includes(f.id))) }));
+      .filter((s) => open(s.title, s.showIf, kept?.sections))
+      .map((s) => ({ ...s, fields: s.fields.filter((f) => open(f.id, f.showIf, kept?.fields)) }));
     const shown = new Set(sections.flatMap((s) => s.fields.map((f) => f.id)));
     const now = new Set([...types.keys()].filter((id) => !shown.has(id)));
     if (pass > types.size || (now.size === hidden.size && [...now].every((id) => hidden.has(id)))) return sections;
@@ -125,7 +155,8 @@ export function shownSections(q: Form, answers: Answers, kept?: KeptOpen): Secti
 }
 
 // The first question a form shows that must be answered and isn't, here or
-// among the kept answers.
+// among the kept answers, in the order it shows them; null when every one is.
+// The form's own check, the submit route and the plan PDF route all ask this.
 export function firstUnanswered(
   q: Form,
   answers: Answers,
@@ -169,14 +200,14 @@ export function earlierAnswers(q: Form, saved: Answers, details: Details): Answe
 // What the emailed link's form is told of a project's answers (KeptOpen).
 export function keptOpen(q: Form, saved: Answers, details: Details): KeptOpen {
   const read = asRead(q, saved, details);
+  const met = (name: string, rule: ShowIf | undefined) =>
+    namedConditions(name, rule).flatMap(([key, clause]) => (evaluateShowIf(clause, read) ? [key] : []));
   return {
     answered: fieldsOf(q)
       .filter((f) => f.required && !isBlankAnswer(read[f.id], f.type))
       .map((f) => f.id),
-    sections: q.sections.filter((s) => s.showIf && evaluateShowIf(s.showIf, read)).map((s) => s.title),
-    fields: fieldsOf(q)
-      .filter((f) => f.showIf && evaluateShowIf(f.showIf, read))
-      .map((f) => f.id),
+    sections: q.sections.flatMap((s) => met(s.title, s.showIf)),
+    fields: fieldsOf(q).flatMap((f) => met(f.id, f.showIf)),
   };
 }
 
@@ -231,27 +262,31 @@ export type Merged = {
 const REFERRAL_DETAIL = "referralOther";
 
 // An answer added to the one there: files and ticked boxes join it, once
-// each, and anything else takes its place.
-function addedTo(was: Answer | undefined, now: Answer, type: FieldType | undefined): Answer {
+// each, and anything else takes its place. `word` is a choice in today's words,
+// so one ticked before they changed isn't there twice.
+function addedTo(was: Answer | undefined, now: Answer, type: FieldType | undefined, word = (v: string) => v): Answer {
   if (isBlankAnswer(was, type)) return now;
-  if (type === "checkbox") return [...new Set([was!, now].flat().filter((v) => v.trim()))];
+  if (type === "checkbox") {
+    const picks = [was!, now].flat().filter((v) => v.trim());
+    return picks.filter((v, i) => picks.findIndex((other) => word(other) === word(v)) === i);
+  }
   if (type !== "file") return now;
   const files = parseFiles(was);
   const more = parseFiles(now).filter((f) => !files.some((g) => g.url === f.url));
   return more.length ? JSON.stringify([...files, ...more]) : was!;
 }
 
-// The questions the answers close: the one that opens each has another answer,
+// The questions the answers close: one that decides each has another answer,
 // or is closed itself and so counts as having none. One whose opener has no
 // answer, or one the form no longer offers, isn't closed: nobody has said no.
 function closedIn(q: Form, answers: Answers): Set<string> {
   const types = typesOf(q);
   const closed = new Set<string>();
-  const shuts = (clause: ShowIfClause | undefined) => {
-    if (!clause) return false;
-    if (closed.has(clause.id)) return !evaluateShowIf(clause, {});
-    return !isBlankAnswer(answers[clause.id], types.get(clause.id)) && !evaluateShowIf(clause, answers);
-  };
+  const shuts = (rule: ShowIf | undefined) =>
+    conditionsOf(rule).some((clause) => {
+      if (closed.has(clause.id)) return !evaluateShowIf(clause, {});
+      return !isBlankAnswer(answers[clause.id], types.get(clause.id)) && !evaluateShowIf(clause, answers);
+    });
   for (let size = -1; size !== closed.size; ) {
     size = closed.size;
     for (const s of q.sections) {
@@ -272,9 +307,13 @@ function closedIn(q: Form, answers: Answers): Set<string> {
 //   project hid already (Julian changed its package, say) stays, one sent from
 //   a form opened before that included, as does an answer to a question this
 //   form doesn't ask, and any one hidden with `keepsHidden`.
+// - A choice in the words it had before is the same choice (inTodaysWords), so
+//   picking it again is no change. Each is saved in the words it was picked in.
 export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Details = {}): Merged {
   const types = typesOf(q);
+  const typeOf = kindsOf(q, stored, sent.answers);
   const has = (answers: Answers, id: string) => !isBlankAnswer(answers[id], types.get(id));
+  const wordOn = (id: string) => (v: string) => inTodaysWords(q, { [id]: v })[id];
   const mine = (id: string) => !sent.changed || sent.changed.includes(id);
   const saved: Answers = { ...stored };
   const posted = Object.keys(sent.answers).filter((id) => has(sent.answers, id));
@@ -283,7 +322,7 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
 
   for (const id of posted) {
     if (has(stored, id) && !mine(id)) continue;
-    saved[id] = sent.opened ? sent.answers[id] : addedTo(stored[id], sent.answers[id], types.get(id));
+    saved[id] = sent.opened ? sent.answers[id] : addedTo(stored[id], sent.answers[id], typeOf(id), wordOn(id));
   }
   if (sent.opened && sent.changed) {
     for (const id of sent.changed) {
@@ -318,13 +357,14 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
   read = Object.fromEntries(Object.entries(read).filter(([id]) => !closed.has(id)));
 
   const order = [...new Set([...types.keys(), ...Object.keys(stored), ...Object.keys(saved)])];
-  const adds = (id: string) => !sent.opened && ["file", "checkbox"].includes(types.get(id) ?? "");
+  const adds = (id: string) => !sent.opened && onlyAdds(typeOf(id));
   const settled = order.filter(
     (id) => cleared.has(id) || (counted.includes(id) && !adds(id)) || (has(stored, id) && !has(saved, id)),
   );
+  const [then, since] = [stored, saved].map((answers) => inTodaysWords(q, answers));
   const changes = order.flatMap((id): AnswerChange[] => {
     const [was, now] = [stored, saved].map((from) => (has(from, id) ? from[id] : undefined));
-    if (sameAnswer(id, was, now, types.get(id)) || (was === undefined && !mine(id))) return [];
+    if (sameAnswer(id, then[id], since[id], typeOf(id)) || (was === undefined && !mine(id))) return [];
     return [{ id, ...(was === undefined ? {} : { was }), ...(now === undefined ? {} : { now }) }];
   });
   return { saved, read, changes, counted, settled };
@@ -334,7 +374,8 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
 // changed when Julian accepts answers held for review.
 export function differingAnswers(q: Form, stored: Answers, set: Answers): string[] {
   const types = typesOf(q);
-  return Object.keys(set).filter((id) => !sameAnswer(id, stored[id], set[id], types.get(id)));
+  const [had, given] = [stored, set].map((answers) => inTodaysWords(q, answers));
+  return Object.keys(set).filter((id) => !sameAnswer(id, had[id], given[id], types.get(id)));
 }
 
 // ── Answers held for review ──
@@ -351,9 +392,11 @@ const SENDER = ["fullName", "email"];
 // who sent it.
 export function leftOfHeld(q: Form, held: Answers, merged: Pick<Merged, "saved" | "settled">): Answers | null {
   const types = typesOf(q);
-  const waiting = ([id, answer]: [string, Answer]) => {
-    const type = types.get(id);
-    return !merged.settled.includes(id) && !sameAnswer(id, merged.saved[id], addedTo(merged.saved[id], answer, type), type);
+  const typeOf = kindsOf(q, held);
+  const [saved, set] = [merged.saved, held].map((answers) => inTodaysWords(q, answers));
+  const waiting = ([id]: [string, Answer]) => {
+    const type = typeOf(id);
+    return !merged.settled.includes(id) && !sameAnswer(id, saved[id], addedTo(saved[id], set[id], type), type);
   };
   const names = sameAnswer("email", merged.saved.email, held.email) ? SENDER : [...SENDER, "partnerFullName"];
   const given = Object.entries(held).filter(([id, answer]) => !isBlankAnswer(answer, types.get(id)));

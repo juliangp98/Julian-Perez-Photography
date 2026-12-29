@@ -7,6 +7,8 @@
 import "server-only";
 import type { ReactElement } from "react";
 import type { PlanSlug } from "@/lib/plan-pdfs";
+import { getQuestionnaire } from "@/lib/questionnaires";
+import { asAskedToday } from "@/lib/retired-questions";
 import type { ShootPlan } from "@/lib/shoot-plan-pages";
 import type { OpenedFiles } from "./plan-files";
 
@@ -18,7 +20,13 @@ const DOCUMENTS = {
   "wedding-films": async () => (await import("./wedding-films-plan")).WeddingFilmsPlan,
 } satisfies Record<PlanSlug, () => Promise<PlanDocument>>;
 
-export async function renderPlanPdf(slug: PlanSlug, answers: Answers): Promise<Buffer> {
+// An answer to a question that has another name now prints in its place, and a
+// choice in the words the form has for it, which the plan's tick boxes go by.
+// One to a question no longer asked prints where the plan still has a line for
+// it.
+export async function renderPlanPdf(slug: PlanSlug, given: Answers): Promise<Buffer> {
+  const form = getQuestionnaire(slug);
+  const answers = form ? asAskedToday(form, given) : given;
   const [{ renderToBuffer }, Plan] = await Promise.all([
     import("@react-pdf/renderer"),
     DOCUMENTS[slug](),

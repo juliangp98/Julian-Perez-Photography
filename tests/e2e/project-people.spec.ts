@@ -13,7 +13,8 @@ import {
   seedPeople,
   stampedAddress,
 } from "./support/test-store";
-import { getQuestionnaire, missingRequired, type Field } from "../../src/lib/questionnaires";
+import { firstUnanswered } from "../../src/lib/questionnaire-merge";
+import { getQuestionnaire, type Field } from "../../src/lib/questionnaires";
 
 // The people on a project beside the client: POST /api/admin/people and the
 // Details tab's "Who gets the emails" card. The route saves the partner and
@@ -142,11 +143,11 @@ const answerFor = (f: Field): string | string[] => {
 function keylessWeddings(who: { fullName: string; email: string; partnerFullName: string }) {
   const answers: Record<string, string | string[]> = { ...who, phone: "(703) 555-0177" };
   for (let i = 0; i < 500; i++) {
-    const missing = missingRequired(WEDDINGS, answers);
+    const missing = firstUnanswered(WEDDINGS, answers);
     if (!missing) break;
     answers[missing.field.id] = answerFor(missing.field);
   }
-  expect(missingRequired(WEDDINGS, answers)).toBeNull();
+  expect(firstUnanswered(WEDDINGS, answers)).toBeNull();
   return { service: "weddings", hp_company: "", answers };
 }
 

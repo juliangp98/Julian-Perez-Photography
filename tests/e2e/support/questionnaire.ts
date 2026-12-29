@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
-import { getQuestionnaire, missingRequired, type Field } from "../../../src/lib/questionnaires";
+import { firstUnanswered } from "../../../src/lib/questionnaire-merge";
+import { getQuestionnaire, type Field } from "../../../src/lib/questionnaires";
 
 // Walking a questionnaire without coupling to the exact schema: the shared
 // details are prefilled through the address, and a generic filler satisfies
@@ -131,10 +132,10 @@ export function completeQuestionnaire(
   const q = getQuestionnaire(slug)!;
   const answers: Record<string, string | string[]> = { phone: "(703) 555-0177", eventDate: "2027-05-02", ...who };
   for (let i = 0; i < 500; i++) {
-    const missing = missingRequired(q, answers);
+    const missing = firstUnanswered(q, answers);
     if (!missing) break;
     answers[missing.field.id] = answerFor(missing.field);
   }
-  expect(missingRequired(q, answers)).toBeNull();
+  expect(firstUnanswered(q, answers)).toBeNull();
   return { service: slug, hp_company: "", ...(project ? { project } : {}), ...(key ? { key } : {}), answers };
 }

@@ -11,6 +11,7 @@ import {
   type Questionnaire,
 } from "./questionnaires";
 import { REFERRAL_LABELS } from "./referral";
+import { readSections } from "./retired-questions";
 
 // One question that changed: its label, what it said and what it says.
 export type ChangedRow = { label: string; was: string; now: string };
@@ -25,7 +26,8 @@ const NONE = {
   hidden: "no longer asked",
 } as const;
 
-// The questions that changed, in the order given (the form's). `cleared` are
+// The questions that changed, in the order given (the form's), one it no longer
+// asks included: a page opened before it went still sends it. `cleared` are
 // the ones the visitor emptied: an answer gone from any other was hidden by a
 // change to the question it follows from.
 export function answerChanges(
@@ -33,7 +35,7 @@ export function answerChanges(
   changes: readonly AnswerChange[],
   cleared: readonly string[] = [],
 ): ChangedRow[] {
-  const fields = new Map(form.sections.flatMap((s) => s.fields).map((f) => [f.id, f]));
+  const fields = new Map(readSections(form).flatMap((s) => s.fields).map((f) => [f.id, f]));
   const words = (id: string, answer: string | string[]): string => {
     // Uploaded files by name, whatever question lists them.
     const files = fileAnswers(form, { [id]: answer })[0]?.files;

@@ -5,6 +5,7 @@ import type { CallNotes } from "../../src/lib/calls";
 import { SERVICE_FAMILY, discoveryGuide, guideQuestions, tailoredKey } from "../../src/lib/discovery-guides";
 import { namesAmount, namesMoney, withoutAmounts } from "../../src/lib/money";
 import { getQuestionnaire, QUESTIONNAIRE_SLUGS, type QuestionnaireSlug } from "../../src/lib/questionnaires";
+import { retiredOn } from "../../src/lib/retired-questions";
 import { planLines, readPlanFacts } from "../../src/lib/shoot-plan-lines";
 import {
   NOTHING_YET,
@@ -58,6 +59,9 @@ const wordsOf = (plan: ShootPlan): string =>
 const rowsOf = (plan: ShootPlan, title: string) => blocksOf(plan, title).map((block) => textsOf(block).filter(Boolean).join(" | "));
 
 const fieldsOf = (slug: QuestionnaireSlug) => getQuestionnaire(slug)!.sections.flatMap((s) => s.fields);
+// The questions a form no longer asks that still print under their own name; one
+// that only changed its name prints as the question it is now.
+const goneFrom = (slug: QuestionnaireSlug) => retiredOn(slug).filter((q) => !q.became);
 const answered = (project: PlanProject) => JSON.parse(project.questionnaireSnapshot!) as Record<string, unknown>;
 const withAnswers = (project: PlanProject, answers: Record<string, unknown>): PlanProject => ({
   ...project,
@@ -66,13 +70,13 @@ const withAnswers = (project: PlanProject, answers: Record<string, unknown>): Pl
 
 // ── The table ──
 
-test("every question of every form has a home on the plan, by its own form, and nothing else does", () => {
+test("every question a form asks, or used to, has a home on the plan, by its own form, and nothing else does", () => {
   for (const slug of QUESTIONNAIRE_SLUGS) {
-    const fields = fieldsOf(slug);
+    const fields = [...fieldsOf(slug), ...goneFrom(slug)];
     const ids = fields.map((f) => f.id);
     const missing = ids.filter((id) => formHome(slug, id) === undefined);
     expect(missing, `${slug}: add these to FORM_HOMES in src/lib/shoot-plan.ts`).toEqual([]);
-    expect(Object.keys(FORM_HOMES[slug]).filter((id) => !ids.includes(id)), `${slug}: no longer asked`).toEqual([]);
+    expect(Object.keys(FORM_HOMES[slug]).filter((id) => !ids.includes(id)), `${slug}: neither asked nor in retired-questions.ts`).toEqual([]);
     for (const f of fields) {
       const home = formHome(slug, f.id);
       // The booking and how they found him are never on a plan.
@@ -104,6 +108,22 @@ test("every question of every call guide has a home, by its own guide, and nothi
     Object.keys(homes ?? {}).map((key) => `${guide} ${key}`),
   );
   expect(named.filter((key) => !asked.has(key)), "no longer asked").toEqual([]);
+});
+
+test("an answer from before its question went, or had another name, still prints", () => {
+  const old = (serviceType: QuestionnaireSlug, answers: Record<string, unknown>, full = true) =>
+    planOf({ id: "x", serviceType, questionnaireSnapshot: JSON.stringify(answers) }, { full });
+  const films = old("wedding-films", { fullName: "Avery Lane", ceremonyStart: "16:30", moodKeywords: "Warm", plannerContact: "Sam Hill" });
+  expect(rowsOf(films, "Timeline")).toEqual(["4:30 PM | Ceremony"]);
+  expect(rowsOf(films, "The feel")).toEqual(["Mood | Warm"]);
+  expect(rowsOf(films, "People and vendors")).toEqual(["Planner | Sam Hill"]);
+  // Under its whole question, where nothing asks it now, on both copies.
+  for (const full of [true, false]) {
+    const day = old("weddings", { fullName: "Avery Lane", partnerFullName: "Jordan Reed", speeches: "Yes", ceremonyVenue: "Stone Barn" }, full);
+    expect(rowsOf(day, "Also answered"), String(full)).toContain("Will there be speeches or toasts? | Yes");
+    expect(rowsOf(day, "Places")).toEqual(["Ceremony | Stone Barn"]);
+  }
+  expect(wordsOf(old("family-celebrations", { secondShooter: "Yes, please" }))).not.toContain("Yes, please");
 });
 
 // ── What it says ──
@@ -482,7 +502,7 @@ test("what counts as money, and what only looks like it", () => {
 // included, isn't until it's added.
 const HANDED: Record<QuestionnaireSlug, string> = {
   weddings:
-    "fullName partnerFullName partnerPronouns eventDate stylePreference stylePreferenceOther vibe gettingReady gettingReadyAddress partnerGettingReady partnerGettingReadyAddress firstLook firstLookWith weddingParty detailPhotos mustTakePhotos uniqueElements familyPortraitsPlanned brideParentsNames groomParentsNames brideSiblingsNames groomSiblingsNames grandparentsNames additionalFamilyGroupings familyPortraitNotes venueName venueAddress ceremonyIndoorOutdoor weatherBackup weatherBackupOther ceremonyStartTime ceremonyType expectedCeremonyLength culturalElements ceremonyMoments ceremonyRestrictions receptionVenue guestCount receptionMoments specialDances sunsetPortraits sunsetTime formalExit formalExitDescription additionalReception vendorMeals bookedVendors plannerInfo videographerInfo djInfo floristInfo catererInfo hmuaInfo officiantInfo venueCoordinatorInfo otherVendors photoStartTime gettingReadyTime firstLookTime cocktailHourTime cocktailHourLocation receptionStartTime sendoffTime timelineNotes elopementWitnesses elopementPortraitTime elopementOutfitChange sharingConsent sharingChannels sharingPhotoTypes sharingLimits sharingNotes inspirationFiles",
+    "fullName partnerFullName partnerPronouns eventDate stylePreference stylePreferenceOther vibe gettingReady gettingReadyAddress partnerGettingReady partnerGettingReadyAddress firstLook firstLookWith weddingParty detailPhotos mustTakePhotos uniqueElements familyPortraitsPlanned brideParentsNames groomParentsNames brideSiblingsNames groomSiblingsNames grandparentsNames additionalFamilyGroupings familyPortraitNotes venueName venueAddress ceremonyIndoorOutdoor weatherBackup weatherBackupOther ceremonyStartTime ceremonyType expectedCeremonyLength culturalElements ceremonyMoments ceremonyRestrictions receptionVenue guestCount receptionMoments specialDances sunsetPortraits sunsetTime formalExit formalExitDescription additionalReception vendorMeals bookedVendors plannerInfo videographerInfo djInfo floristInfo catererInfo hmuaInfo officiantInfo venueCoordinatorInfo otherVendors photoStartTime gettingReadyTime firstLookTime cocktailHourTime cocktailHourLocation receptionStartTime sendoffTime timelineNotes elopementWitnesses elopementPortraitTime elopementOutfitChange sharingConsent sharingChannels sharingPhotoTypes sharingLimits sharingNotes inspirationFiles specialEntrance speeches cakeCutting",
   "wedding-films":
     "fullName partnerFullName partnerPronouns eventDate leadRolePreference venueName venueAddress gettingReadyTime ceremonyStartTime receptionEnd ceremonyType expectedCeremonyLength culturalElements audioSetup audioNotes droneAllowed speakers danceOrder specialReceptionElements filmMessage bridalPartyInterview interviewSchedulingPreference musicLove musicAvoid vibe liveStreamPlanned liveStreamHeadcount liveStreamWifiCheck sharingIntent separatePhotographer plannerInfo venueCoordinatorInfo anythingElse",
   "engagements-couples":
@@ -512,7 +532,7 @@ const HANDED: Record<QuestionnaireSlug, string> = {
 test("with every question answered, the copy to hand over holds its own list and nothing else, and his holds the rest", () => {
   const file = JSON.stringify([{ url: "https://example.com/a.png", name: "a.png" }]);
   for (const slug of QUESTIONNAIRE_SLUGS) {
-    const fields = fieldsOf(slug);
+    const fields = [...fieldsOf(slug), ...goneFrom(slug)];
     const answers = Object.fromEntries(fields.map((f) => [f.id, f.type === "file" ? file : `<${f.id}>`]));
     const project = { id: "x", serviceType: slug, questionnaireSnapshot: JSON.stringify(answers) };
     const on = (full: boolean) => {
