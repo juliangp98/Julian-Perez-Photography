@@ -18,7 +18,7 @@ import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { bookingOf, surprisesAmong } from "@/lib/bookings-store";
-import { isSurprise, namesSurprise } from "@/lib/bundles";
+import { mayBeSurprise } from "@/lib/bundles";
 import { getClientFull, type ClientRecordFull } from "@/lib/clients";
 import { drawShootPlan } from "@/lib/pdf/plan";
 import { projectShootPlan } from "@/lib/shoot-plan-facts";
@@ -55,9 +55,7 @@ export const POST = defineRoute({
       full,
       made: new Date(),
       // Not known for sure when it couldn't be read, but its own row may say.
-      surprise:
-        found === "surprise" ||
-        (found === "unread" && (isSurprise(record, null) || namesSurprise(record.package) || namesSurprise(record.includedIn))),
+      surprise: found === "surprise" || (found === "unread" && mayBeSurprise(record)),
     });
     const pdf = await drawShootPlan(plan, ROUTE);
     if (!pdf) return apiError(500, FAILED);
