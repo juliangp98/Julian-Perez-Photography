@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
@@ -550,7 +552,10 @@ test.describe("a project's tabs", () => {
       buttons: ["Remove Linen album, $275", "Turn into a booking", "Add a session", "Send sign-in link", "Change", "Remove", "Remove planner@venue.example.com"],
       boxes: ["How they'll pay", "Label / venue name", "Address", "Notes"],
     }));
-    for (const box of await page.locator("#booking").getByLabel("Booking name").all()) await expect(box).toBeVisible();
+    // One to turn it into a booking, one to add a session to it.
+    const names = page.locator("#booking").getByLabel("Booking name");
+    await expect(names).toHaveCount(2);
+    for (const box of await names.all()) await expect(box).toBeVisible();
 
     const [left, booking, people, danger] = [form(page), page.locator("#booking"), heading(page, "Second photographer access"), heading(page, "Danger zone")];
     expect((await at(booking)).x).toBeGreaterThan((await at(left)).right);
@@ -637,6 +642,11 @@ test.describe("a project's tabs", () => {
     expect(Math.abs(money.y - sessions.y)).toBeLessThanOrEqual(1);
     expect(sessions.y).toBeGreaterThan(notes.bottom);
     expect((await at(heading(page, "Danger zone"))).y).toBeGreaterThan(wide.bottom);
+    // The keyboard goes on to the right column before the booking under both,
+    // the order on screen and not the page's own.
+    await page.getByRole("button", { name: "Save changes" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Add a note (private)")).toBeFocused();
 
     await page.setViewportSize(PHONE);
     await inOrder(page, ["Booking", "Sessions", "Contract and payments", "Who’s on it", "Add a session", "Activity", "About this project", "Add-ons", "Who gets the emails", "Second photographer access", "Danger zone"]);
@@ -834,6 +844,21 @@ test("Content and Links: everything that was on each page is there", async ({ ad
   }
 });
 
+test("a collection left out of its service's groups stands under a name of its own, as on the site's page", async () => {
+  const drawn = async (packages: object[]) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", "tests/e2e/support/render-hub-collections.tsx", JSON.stringify({ slug: "wedding-films", packages })],
+      { timeout: 30_000 },
+    );
+    return [...stdout.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map(([, inside]) => inside.replace(/<[^>]*>/g, ""));
+  };
+  const pkg = (name: string, group: string | null) => ({ name, group, price: "$100", inclusions: ["One hour"] });
+  const grouped = await drawn([pkg("One", "Solo"), pkg("Two", null)]);
+  expect(grouped.indexOf("Other")).toBeGreaterThan(grouped.indexOf("Solo"));
+  expect(await drawn([pkg("One", null), pkg("Two", null)])).not.toContain("Other");
+});
+
 test("Content and Links stand at the page's own left edge, one readable column on Content and two lists on Links", async ({ adminPage: page }) => {
   for (const path of Object.keys(CONTENT)) {
     await page.goto(path);
@@ -864,6 +889,11 @@ test("Content and Links stand at the page's own left edge, one readable column o
   const open = row.getByRole("link", { name: "Website copy" });
   // A scroll stops at a whole pixel, and a word doesn't end at one.
   await expect(open).toBeInViewport({ ratio: 0.99 });
+  // And back again for the first one, which that left cut off.
+  const guides = row.getByRole("link").first();
+  await guides.click();
+  await expect(guides).toHaveAttribute("aria-current", "page");
+  await expect.poll(() => row.evaluate((el) => el.querySelector("a")!.getBoundingClientRect().left - el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(-1);
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/admin/links");

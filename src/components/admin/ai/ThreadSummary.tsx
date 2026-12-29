@@ -184,7 +184,7 @@ export default function ThreadSummary({
         ) : !aiEnabled ? (
           <p className="text-muted">The summary needs AI set up.</p>
         ) : (
-          status !== "loading" && <p className="text-muted">No summary yet.</p>
+          <p className="text-muted">No summary yet.</p>
         )}
 
         {covered && (

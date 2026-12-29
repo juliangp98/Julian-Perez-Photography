@@ -242,6 +242,10 @@ test.describe("deleting a session of a booking", () => {
     const single = await newProject(adminRequest, "Delete one-off");
     await open(single.id);
     await expect(warning).toContainText("It can’t be undone. Type DELETE to confirm.");
+    // The keyboard goes with what opens, and back when it closes.
+    await expect(page.getByLabel("Type DELETE to confirm")).toBeFocused();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "Delete project" })).toBeFocused();
   });
 
   test("the only session of a booking with notes: the warning says the booking and its notes go, and deleting it ends the booking", async ({
