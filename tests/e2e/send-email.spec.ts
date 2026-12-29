@@ -43,6 +43,7 @@ import {
 import { htmlOf, openComposeBar, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { uniqueFile } from "./support/blob";
+import { refusing } from "./support/asked";
 import { addSession, bookingMoney, engagementAndWedding } from "./support/bookings";
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
@@ -1734,6 +1735,56 @@ test.describe("the people on the email", () => {
     expect(await notesOn(p.id)).toEqual(notesBefore);
     const kinds = (await readMessages(p.id, "kind")).map((r) => r.kind).sort();
     expect(kinds).toEqual(["compose", "update"]);
+  });
+
+  test("Keep when the store can't save the address, or can't note it: the email has gone either way, and the answer says which were saved", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    for (const [write, kept, cc] of [
+      ["POST rpc/add_cc", { saved: false, notice: "none", reason: "Couldn't save it. Add it on the Details tab" }, false],
+      ["POST rpc/add_activity", { saved: true, notice: "sent" }, true],
+    ] as const) {
+      await fakes.reset();
+      const planner = stampedAddress("planner");
+      const p = await newProject(request, "keep store fails");
+      let res!: Awaited<ReturnType<typeof compose>>;
+      const refusedOne = await refusing(write, 1, async () => {
+        res = await compose(request, p.id, {
+          subject: "Your wedding",
+          cc: [planner],
+          keep: [planner],
+          idempotencyKey: randomUUID(),
+        });
+      });
+      expect(refusedOne, write).toBe(true);
+      expect(await res.json(), write).toMatchObject({ sent: true, cc: [planner], kept: [{ email: planner, ...kept }] });
+      expect(await savedCc(p.id), write).toEqual(cc ? [planner] : []);
+      // The email, and the client's notice only for an address that was saved.
+      expect(sentTo(await fakes.calls("resend"), p.email), write).toHaveLength(cc ? 2 : 1);
+      // The note refused above is the first the send makes: the address's.
+      expect(await notesOn(p.id), write).not.toContain(`Cc added: ${planner}.`);
+    }
+  });
+
+  test("a thread that can't be read stops a send with no subject of its own, and one with a subject typed still goes", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "thread unread");
+    let res!: Awaited<ReturnType<typeof compose>>;
+    const send = (data: Record<string, unknown>) => async () => {
+      res = await compose(request, p.id, data);
+    };
+
+    expect(await refusing("client_messages", 1, send({}))).toBe(true);
+    expect(res.status()).toBe(503);
+    expect(await res.json()).toEqual({ error: "Couldn't read the thread, so nothing was sent. Try again." });
+    expect(sentTo(await fakes.calls("resend"), p.email)).toEqual([]);
+
+    expect(await refusing("client_messages", 1, send({ subject: "Your wedding", newSubject: true }))).toBe(true);
+    expect(await res.json()).toMatchObject({ sent: true, subject: "Your wedding", to: [p.email] });
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(1);
   });
 
   test("Keep without the send's key is refused, and nothing is sent or saved", async ({ adminRequest: request, fakes }) => {

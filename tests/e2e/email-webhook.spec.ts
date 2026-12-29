@@ -9,6 +9,7 @@ import {
   type Fakes,
   type GmailMail,
 } from "./support/fixtures";
+import { refusing } from "./support/asked";
 import { signedWebhook } from "./support/webhook-sign";
 import {
   addMessage,
@@ -1608,6 +1609,37 @@ test.describe("Julian's replies on reply+", () => {
 
 test.describe("the client's, a second photographer's and a stranger's mail", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+
+  test("an alert whose project can't be read still goes, its links shown by their address rather than by name", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const url = "https://docs.example.com/avery-proposal";
+    await patchProject(p.id, {
+      documents: [{ id: "p1", type: "proposal", label: "Proposal", url, uploadedBy: "julian" }],
+    });
+    const reply = () =>
+      receive(adminRequest, fakes, p, {
+        from: `Avery Lane <${p.email}>`,
+        text: `Looking at ${url} now.`,
+        authentication: VERIFIED,
+      });
+    // The link as the alert's HTML words it.
+    const worded = async () => {
+      const alert = await lastAlert(fakes);
+      expect(textOf(alert)).toContain(url);
+      return new RegExp(`<a[^>]*href="${url}"[^>]*>([^<]*)</a>`).exec(String(alert?.body?.html))?.[1];
+    };
+
+    await reply();
+    expect(await worded()).toMatch(/proposal$/i);
+    expect(await worded()).not.toContain("docs.example.com");
+
+    const refusedOne = await refusing("GET client_records", 1, reply, "inquiry_message");
+    expect(refusedOne).toBe(true);
+    expect(await worded()).toBe(url);
+  });
 
   test("a verified client's reply joins Julian's conversation, and its alert's Message-ID is kept once", async ({
     adminRequest,

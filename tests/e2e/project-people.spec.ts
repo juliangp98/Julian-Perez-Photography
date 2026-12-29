@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
 import { ADMIN, ALERTS, INBOUND_DOMAIN, JULIAN, OWNER, headersOf, sentTo, toOf } from "./support/inbound";
+import { refusing } from "./support/asked";
 import { newBooking } from "./support/bookings";
 import { partOf } from "./support/hub";
 import {
@@ -701,6 +702,72 @@ test.describe("the people route: the partner's invite", () => {
     expect(sentTo(await fakes.calls("resend"), partner).map((c) => c.status)).toEqual([422]);
     expect(await peopleNotes(p.id)).toEqual([]);
     expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+});
+
+test.describe("the people route: the store failing partway", () => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+
+  const CANT = { status: 500, body: { error: "Couldn't save. Try again." } };
+
+  test("an activity note that can't be written leaves the partner saved and the client told", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(adminRequest, "People Note Fails");
+    let answer!: Answer;
+    const refusedOne = await refusing("rpc/add_activity", 1, async () => {
+      answer = await post(adminRequest, p.id, "set-partner", partner);
+    });
+    expect(refusedOne).toBe(true);
+    expect(answer).toEqual(saved(partner, []));
+    expect((await stored(p.id)).partner).toBe(partner);
+    expect(sentTo(sends(await fakes.calls("resend")), p.email)).toHaveLength(1);
+    expect(await peopleNotes(p.id)).toEqual([]);
+  });
+
+  test("a partner or a Cc address that can't be written is a 500, with nothing told or noted", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "People Save Fails");
+    for (const [action, write] of [
+      ["set-partner", "PATCH client_records"],
+      ["add-cc", "POST rpc/add_cc"],
+    ] as const) {
+      let answer!: Answer;
+      const refusedOne = await refusing(write, 1, async () => {
+        answer = await post(adminRequest, p.id, action, stampedAddress("unsaved"));
+      });
+      expect(refusedOne, action).toBe(true);
+      expect(answer, action).toEqual(CANT);
+    }
+    expect(await stored(p.id)).toEqual({ partner: null, cc: [] });
+    expect(sends(await fakes.calls("resend"))).toEqual([]);
+    expect(await peopleNotes(p.id)).toEqual([]);
+  });
+
+  test("an invite whose reply address can't be read still goes, answering to the studio's own", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(adminRequest, "People Invite Unread", { partner: { email: partner } });
+    let answer!: Answer;
+    const refusedOne = await refusing(
+      "GET client_records",
+      1,
+      async () => {
+        answer = await post(adminRequest, p.id, "invite-partner", partner);
+      },
+      "select=reply_token",
+    );
+    expect(refusedOne).toBe(true);
+    expect(answer).toEqual({ status: 200, body: { ok: true, invited: true } });
+    const [invite] = sentTo(await fakes.calls("resend"), partner);
+    expect(invite.body?.reply_to).toBe(JULIAN);
+    expect(await peopleNotes(p.id)).toEqual([`Portal invite sent to ${partner}.`]);
   });
 });
 

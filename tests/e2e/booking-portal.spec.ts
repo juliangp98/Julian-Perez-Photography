@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, type Fakes } from "./support/fixtures";
+import { refusing } from "./support/asked";
 import {
   addMessage,
   newProject as createProject,
@@ -192,6 +193,26 @@ async function landing(
 
 test.describe("a booking's page in the portal", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+
+  test("a booking that can't be read leaves a session's own page up, and it leads to the booking again once it can", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const wedding = await newProject(adminRequest, "Portal booking unread", { serviceType: "weddings" });
+    const id = await newBooking(adminRequest, [wedding], LABEL);
+    const page = await portalPage(wedding.email);
+    const own = `/portal/projects/${wedding.id}`;
+
+    const refusedOne = await refusing("GET bookings", 1, async () => {
+      await page.goto(own);
+      await expect(page.getByRole("region", { name: "Your next step" })).toBeVisible();
+    });
+    expect(refusedOne).toBe(true);
+    expect(new URL(page.url()).pathname).toBe(own);
+
+    await page.goto(own);
+    await expect(page).toHaveURL(new RegExp(`/portal/bookings/${id}#session-${wedding.id}$`));
+  });
 
   test("the client reads the booking's name, its sessions in order, a section for each with every piece named for it, then Messages", async ({
     adminRequest,

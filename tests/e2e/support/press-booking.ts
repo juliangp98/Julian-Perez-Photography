@@ -17,6 +17,8 @@ export type Press = {
   body: Record<string, unknown>;
   // How Studio answers the kinds named; it answers the rest from its documents.
   studio?: Partial<Record<StudioKind, StudioAnswer>>;
+  // The store has none of its functions, as before the bookings SQL.
+  noFunctions?: boolean;
 };
 export type PressInput = {
   projects: Row[];
@@ -69,6 +71,9 @@ async function main() {
     if (init?.method !== "GET" && init?.method !== "HEAD") {
       const body = init?.body ? (JSON.parse(String(init.body)) as Row) : {};
       wrote.push({ what, body });
+      if (press.noFunctions && pathname.includes("/rpc/")) {
+        return reply({ code: "PGRST202", message: `Could not find the function public.${what} in the schema cache` }, 404);
+      }
       if (what === "add_booking_session") return reply(NEW_SESSION);
       if (what === "add_activity") return reply(true);
       // A booking made of the projects named.

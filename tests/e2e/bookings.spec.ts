@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type Fakes } from "./support/fixtures";
+import { refusing } from "./support/asked";
+import type { PressInput, PressResult } from "./support/press-booking";
+import { runScript } from "./support/run-script";
 import {
   addSession,
   bookingMoney,
@@ -3298,5 +3301,97 @@ test.describe("the email for a booking's sessions alone", () => {
     await page.goto(`${overview(engagement.id)}?tab=messages`);
     await openComposeBar(page);
     await expect(picker().locator("option", { hasText: "Your next session" })).toHaveCount(1);
+  });
+});
+
+// The store failing partway, or lacking what a press needs.
+test("a store without the bookings functions answers 503 and writes nothing more", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const [made] = await runScript<PressResult[]>("press-booking", {
+    projects: [{ id, email: "avery@example.com", client_name: "Avery Lane", service_type: "weddings", status: "planning" }],
+    bookings: [],
+    docs: [],
+    presses: [{ body: { action: "create", projectId: id, label: "Avery's sessions" }, noFunctions: true }],
+  } satisfies PressInput);
+  expect(made).toMatchObject({ status: 503, answer: { error: BOOKING_REFUSAL.sqlMissing } });
+  expect(made.wrote.map((w) => w.what)).toEqual(["join_booking"]);
+});
+
+test.describe("a booking's writes and reads going wrong", () => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+
+  test("a session that can't be written leaves the booking just made, and adding it again puts it there", async ({
+    adminRequest,
+  }) => {
+    const wedding = await newProject(adminRequest, "Booking half made", { serviceType: "weddings" });
+    const label = stamp("half made");
+    const add = {
+      action: "add-session",
+      projectId: wedding.id,
+      serviceType: "newborn",
+      pkg: { kind: "none" },
+      status: "planning",
+    };
+    let answer!: Awaited<ReturnType<typeof post>>;
+    const refusedOne = await refusing("POST rpc/add_booking_session", 1, async () => {
+      answer = await post(adminRequest, { ...add, label });
+    });
+    expect(refusedOne).toBe(true);
+    expect(answer.status()).toBe(500);
+    expect(await answer.json()).toEqual({ error: "Couldn't save. Try again." });
+    const bookingId = String((await groupOf(wedding.id)).bundle_id);
+    expect((await readBooking(bookingId))!.label).toBe(label);
+    expect(await membersOf(bookingId)).toEqual([wedding.id]);
+    expect(await notesOf(wedding.id)).toContain(`Made into the booking ${label}.`);
+
+    const again = await post(adminRequest, { ...add, label: "Another name" });
+    expect(again.status()).toBe(200);
+    const { id } = (await again.json()) as { id: string };
+    expect(await membersOf(bookingId)).toEqual([wedding.id, id].sort());
+    expect((await readBooking(bookingId))!.label).toBe(label);
+  });
+
+  test("two presses of Turn into a booking at once make one, and the other is told it's in one", async ({
+    adminRequest,
+  }) => {
+    const wedding = await newProject(adminRequest, "Booking twice at once", { serviceType: "weddings" });
+    const answers = await Promise.all(
+      ["twice one", "twice two"].map((tag) =>
+        post(adminRequest, { action: "create", projectId: wedding.id, label: stamp(tag) }),
+      ),
+    );
+    expect(answers.map((a) => a.status()).sort()).toEqual([200, 409]);
+    const lost = answers.find((a) => a.status() === 409)!;
+    expect(await lost.json()).toEqual({ error: BOOKING_REFUSAL.inBooking });
+    const { bookingId } = (await answers.find((a) => a.status() === 200)!.json()) as { bookingId: string };
+    expect((await groupOf(wedding.id)).bundle_id).toBe(bookingId);
+  });
+
+  test("a booking welcome whose booking can't be read still goes, and says the other sessions weren't moved", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const { wedding, engagement } = await weddingAndEngagement(adminRequest, "welcome unread");
+    await patchProject(wedding.id, { status: "contract-signed", documents: [doc("c1", "contract")] });
+    await newBooking(adminRequest, [wedding, engagement], stamp("welcome unread"));
+    const before = await sends(fakes);
+    let answer!: Awaited<ReturnType<typeof compose>>;
+    const refusedOne = await refusing(
+      "GET bookings",
+      1,
+      async () => {
+        answer = await compose(adminRequest, wedding.id, "booking-welcome", "You're booked");
+      },
+      // The read of the booking whole, not the thread's lighter one.
+      "aiResults:ai_results",
+    );
+    expect(refusedOne).toBe(true);
+    expect(answer.status()).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      sent: true,
+      notMoved: expect.arrayContaining(["the booking's other sessions"]),
+    });
+    expect(await sends(fakes)).toBe(before + 1);
+    expect((await readProject(engagement.id, "status")).status).not.toBe("booked");
   });
 });
