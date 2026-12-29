@@ -504,7 +504,7 @@ test("what counts as money, and what only looks like it", () => {
 // his plan lost to a number that wasn't one.
 test("a bare number is money by the words around it, and a year, a time, a count or a camera's setting never is", () => {
   for (const text of [
-    "Leaning Premium (3200).", "Can do 4500 max with film.", "Premium 3200, Silver 2400", "They have 5000 for photo and video", "Album is 800 extra", "Mini session is 250",
+    "Leaning Premium (3200).", "Can do 4500 max with film.", "4500 max, film included", "Premium 3200, Silver 2400", "They have 5000 for photo and video", "Album is 800 extra", "Mini session is 250",
     "took 300 off for the referral", "Their budget is tight, 2500", "balance due 1750", "paid 50", "deposit 500, rest in May", "Quoted 3200 for ten hours", "budget: 3500 to 4000",
     "Cinematic (4800) or Story Film (3600)", "paid 600 already", "second shooter fee 450", "travel fee: 250", "package starts at 2400", "she paid 1200 on Friday", "Retainer (700) sent",
     "They'd go up to 5500", "could do 3600 at most", "budget (5000)", "invoice is 1450", "4500 for photography", "Can do 800 max", "platinum, 6200", "paid 2000 down", "budget 1950", "We tipped 200",
@@ -520,7 +520,7 @@ test("a bare number is money by the words around it, and a year, a time, a count
     // A time.
     "Tip: 545 is when the light hits the barn", "Ceremony at 430, dinner by 630", "done by 930 max", "first look 330, portraits 415", "Payment at 430 in the lobby", "flight 5821 lands at 1130", "balance the light at 545", "Sunset 1945, exit at 2200",
     // A count, or what's numbered.
-    "150 cash bar", "They paid for room 412 at the hotel", "budget 150 guests", "Venue fits 1500 max", "guest list 180 max", "capacity 1200", "spent 200 days apart", "invite 140, expect 120", "table 120 is the grandparents", "gate code 4482", "Arlington, VA 22201",
+    "150 cash bar", "They paid for room 412 at the hotel", "budget 150 guests", "Venue fits 1500 max", "guest list 180 max", "capacity 1200", "spent 200 days apart", "invite 140, expect 120", "table 120 is the grandparents", "gate code 4482", "Arlington, VA 22201", "Ashburn, VA 20100",
     // A camera's setting.
     "white balance 5600", "Frame rate 120 for the slow motion", "ISO 3200 max in the church", "ISO up to 6400", "Keep the shutter under 500", "1/200 at f/2.8, 5600K",
   ]) {

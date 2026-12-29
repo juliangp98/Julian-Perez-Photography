@@ -207,6 +207,11 @@ test.describe("which answers a post may be offered", () => {
       expect(more.map((g) => [g.title, g.items.map((w) => w.label)]), service).toEqual([["The day", expect.anything()], ["Think twice about these", [ask]]]);
     }
     expect(JSON.stringify(offerOf(seed("weddings", "")).start)).not.toMatch(/Leo|warm up/);
+    // One about the two of them by name is an ordinary one, whatever was said of
+    // the kids.
+    const own = "What does Avery love about Sam?";
+    const about = plainProject({ partnerName: "Sam Reed", calls: { discovery: { answers: { [tailoredKey(own)]: "The laugh" }, asked: { [tailoredKey(own)]: own } } } }, { kids: "hide" });
+    expect(offerOf({ record: about }).start.more.find((g) => g.title === "Your notes")?.items.map((w) => w.label)).toEqual([own]);
     // Ticked, its words go under a heading that says only that it was a question,
     // and the check looks for the name in it.
     const body = "It took a little while, but Leo warmed up.";
@@ -697,7 +702,7 @@ test.describe("the facts", () => {
     // no number or word for a street in it.
     expect(place("The Stone Barn", "The Stone Barn, 9 Farm Ln, Leesburg")).toBe("The Stone Barn");
     expect(place("the stone barn", "The Stone Barn , 9 Farm Ln")).toBe("the stone barn");
-    for (const [label, address] of [["The Stone Barn", "The Stone Barn 9 Farm Ln"], ["Stone", "Stone Lane, Vienna"], ["Oak Lane", "Oak Lane, Vienna"], ["Court Square", "Court Square, Vienna"], ["The Wharton 4B", "The Wharton 4B, Arlington"], ["12 Oak", "12 Oak, Vienna"]]) {
+    for (const [label, address] of [["The Stone Barn", "The Stone Barn 9 Farm Ln"], ["Stone", "Stone Lane, Vienna"], ["Oak Lane", "Oak Lane, Vienna"], ["Court Square", "Court Square, Vienna"], ["The Wharton 4B", "The Wharton 4B, Arlington"], ["Bay 4", "Bay 4, 9 Farm Ln"], ["12 Oak", "12 Oak, Vienna"]]) {
       expect(place(label, address), label).toBeUndefined();
     }
     expect(place(undefined, "12 Oak Street")).toBeUndefined();

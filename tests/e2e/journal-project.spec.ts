@@ -432,6 +432,13 @@ test.describe("from a project", () => {
     await page.evaluate(() => void setTimeout(() => location.reload()));
     await expect.poll(() => asks.at(-1)).toBe("leaving");
     expect(await richText(await editor(page, "Body"))).toContain(MINE);
+    // Once he has copied it, there's nothing to lose by closing the tab.
+    const holds = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    expect(await holds()).toBe(true);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy Body", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Copied Body", exact: true })).toBeVisible();
+    expect(await holds()).toBe(false);
     // Said yes to, the new one takes its place.
     answer = true;
     await draft(page, fakes, { ...POST, title: "The second go" });
