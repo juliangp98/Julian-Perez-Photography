@@ -5,7 +5,7 @@ import { newBooking } from "./support/bookings";
 import { formKeyFor } from "./support/auth-secret";
 import { expectFitsPhone } from "./support/page-width";
 import { completeQuestionnaire } from "./support/questionnaire";
-import { editor, richText } from "./support/rich-text";
+import { appendRich, editor, richText } from "./support/rich-text";
 import { addMessage, newProject, patchMessage, patchProject, readProject, stampedAddress, type NewProjectOptions } from "./support/test-store";
 import { lastAlert, textOf } from "./support/thread";
 import { shiftDay, studioToday } from "../../src/lib/field-format";
@@ -297,15 +297,19 @@ test.describe("from a project", () => {
     await expect(page.getByText(/^There's a no or a limit on sharing/)).toBeVisible();
     const [beside] = await Promise.all([page.context().waitForEvent("page"), page.getByRole("link", { name: "Open Sharing online" }).click()]);
     await expect(page.getByLabel(HOW)).toHaveValue("It poured, and they ran out into it.");
-    // Read again with nothing put right, it says so.
+    // Read again with nothing put right, it says so, and another reason is read out.
     await page.getByRole("button", { name: "Check again" }).click();
     await expect(page.getByText("Nothing has changed yet.")).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /^There's a no or a limit on sharing/ })).toBeVisible();
     // He says he has checked with them, in the tab that opened.
     await beside.getByLabel("They wrote this. I\u2019ve checked with them.").check();
     await beside.getByRole("button", { name: "Save changes" }).click();
     await expect(beside.getByText("You\u2019ve checked this with them.")).toBeVisible();
     await beside.close();
-    await page.getByRole("button", { name: "Check again" }).click();
+    await page.getByRole("button", { name: "Check again" }).focus();
+    await page.keyboard.press("Enter");
+    // The button is gone once it's ready, so the focus goes to what's there now.
+    await expect(page.getByRole("heading", { name: "What the post can mention" })).toBeFocused();
     await expect(page.getByRole("button", { name: DRAFT })).toBeEnabled();
     await expect(page.getByLabel(HOW)).toHaveValue("It poured, and they ran out into it.");
     await draft(page, fakes);
@@ -351,10 +355,91 @@ test.describe("from a project", () => {
     await picker.selectOption(name("Second"));
     await expect(page.getByText(/^You haven't noted whether they're OK/)).toBeVisible();
     expect(new URL(page.url()).searchParams.get("project")).toBe(second.id);
-    // Back to a topic, with nothing typed to ask about.
+    // Back to a topic, with nothing typed to ask about: a post is still what's
+    // being drafted, and the list has the focus.
     await picker.selectOption("None, from a topic");
     await expect(page).toHaveURL(/\/admin\/content\?tab=copy$/);
-    await expect(page.getByLabel("What to draft")).toHaveValue("");
+    await expect(page.getByLabel("What to draft")).toHaveValue("journal");
+    await expect(page.getByLabel("Topic or brief")).toBeVisible();
+    await expect(picker).toHaveValue("");
+    await expect(picker).toBeFocused();
+  });
+
+  test("two clients' sessions of one name are told apart in the list and once picked", async ({ adminRequest, adminPage: page }) => {
+    const tag = Date.now();
+    const cake = (who: string) => finished(adminRequest, "Journal cake", { project_name: "1-year cake smash", client_name: `${who} E2E${tag}`, service_type: "cultural-milestones", online_sharing: sharing({ kids: "show" }) });
+    const [dana] = await Promise.all([cake("Dana"), cake("Marcus")]);
+    await page.goto("/admin/content?tab=copy");
+    await page.getByLabel("What to draft").selectOption("journal");
+    const mine = (await page.getByLabel(PICKER).locator("option").allTextContents()).filter((o) => o.includes(`E2E${tag}`));
+    expect(mine.sort()).toEqual(["Dana", "Marcus"].map((who) => `1-year cake smash \u00b7 ${who} E2E${tag}`));
+    await page.getByLabel(PICKER).selectOption(mine[0]);
+    await expect(page.getByRole("link", { name: mine[0] })).toHaveAttribute("href", `/admin/projects/${dana.id}`);
+  });
+
+  test("his edits to a draft are never lost without asking", async ({ adminRequest, adminPage: page, fakes }) => {
+    const email = stampedAddress("journal edits");
+    const wedding = await finished(adminRequest, "Journal edits", { plan_summary: "Ines, Mia, Rose, Leo, Dana, Marcus, Noah and Theo" }, { email });
+    const engagement = await finished(adminRequest, "Journal edits", { service_type: "engagements-couples", event_date: "2026-03-07", online_sharing: null }, { email });
+    await newBooking(adminRequest, [wedding, engagement], "Their booking");
+    await open(page, wedding.id);
+    await page.getByLabel(HOW).fill("It poured.");
+    await openMore(page);
+    await more(page).getByRole("checkbox", { name: "The plan" }).check();
+    const names = ["Ines", "Mia", "Rose", "Leo", "Dana", "Marcus", "Noah", "Theo"];
+    await draft(page, fakes, { ...POST, body: `With ${names.join(", with ")}.` });
+    // Every name the check found, however many.
+    await expect(page.getByText(` Look for: ${names.join("; ")}`)).toBeVisible();
+    const body = await editor(page, "Body");
+    const MINE = "My own ending.";
+    await appendRich(body, MINE);
+    await expect.poll(() => richText(body)).toContain(MINE);
+
+    const asks: string[] = [];
+    let answer = false;
+    page.on("dialog", (d) => {
+      asks.push(d.type() === "beforeunload" ? "leaving" : d.message());
+      return answer ? d.accept() : d.dismiss();
+    });
+    // The whole booking isn't ready, so nothing of this draft shows there, and it's
+    // here again on the way back, with nothing to ask.
+    const scope = page.getByRole("group", { name: "How much of the booking" });
+    await scope.getByRole("button", { name: "All 2 sessions" }).click();
+    await expect(page.getByText(/You haven't noted whether they're OK with sharing/)).toBeVisible();
+    await expect(page.getByText(POST.title, { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Your draft about this session is kept for when you switch back.")).toBeVisible();
+    await scope.getByRole("button", { name: "This session" }).click();
+    await expect.poll(async () => richText(await editor(page, "Body"))).toContain(MINE);
+    // Ready, it still isn't shown as if it were about them both.
+    await patchProject(engagement.id, { online_sharing: sharing() });
+    await scope.getByRole("button", { name: "All 2 sessions" }).click();
+    await expect(page.getByText(/Say which session each was at\./)).toBeVisible();
+    await expect(page.getByText(POST.title, { exact: true })).toHaveCount(0);
+    await scope.getByRole("button", { name: "This session" }).click();
+    // Another part of the hub, and back.
+    await page.getByRole("link", { name: "Projects", exact: true }).first().click();
+    await expect(page).toHaveURL(/\/admin\/projects/);
+    await page.goBack();
+    await expect.poll(async () => richText(await editor(page, "Body"))).toContain(MINE);
+    expect(asks).toEqual([]);
+
+    // A new draft, another project and a reload each ask, and staying keeps it.
+    await page.getByLabel(HOW).fill("It poured again.");
+    await page.getByRole("button", { name: DRAFT }).click();
+    await expect.poll(() => asks).toEqual(["Draft it again? Your edits to this one go."]);
+    await page.getByLabel(PICKER).selectOption("None, from a topic");
+    await expect.poll(() => asks.length).toBe(2);
+    await page.evaluate(() => void setTimeout(() => location.reload()));
+    await expect.poll(() => asks.at(-1)).toBe("leaving");
+    expect(await richText(await editor(page, "Body"))).toContain(MINE);
+    // Said yes to, the new one takes its place.
+    answer = true;
+    await draft(page, fakes, { ...POST, title: "The second go" });
+    await expect.poll(async () => richText(await editor(page, "Body"))).toBe("One.\n\nTwo.");
+    // Unedited, it's replaced without a word.
+    const before = asks.length;
+    await draft(page, fakes, { ...POST, title: "The third go" });
+    expect(asks).toHaveLength(before);
   });
 
   test("a whole booking: every session passes or the one that doesn't is named, and the draft is noted on each", async ({ adminRequest, adminPage: page, fakes }) => {

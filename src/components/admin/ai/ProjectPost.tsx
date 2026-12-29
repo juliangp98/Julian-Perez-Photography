@@ -13,7 +13,7 @@
 // made beside, for this page alone. When the page is read again and the words
 // have changed, the tick is off and the new ones show.
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
@@ -89,7 +89,7 @@ export function Limits({ lines, title }: { lines: readonly LimitLine[]; title: s
       <dl className="mt-2 space-y-2">
         {lines.map((line, i) => (
           <div key={i}>
-            <dt className="text-[15px] text-muted">{line.label}</dt>
+            <dt className="text-[0.9375rem] text-muted">{line.label}</dt>
             <dd className="whitespace-pre-line wrap-anywhere">{line.text}</dd>
           </div>
         ))}
@@ -98,7 +98,7 @@ export function Limits({ lines, title }: { lines: readonly LimitLine[]; title: s
   );
 }
 
-// What the check found in a draft, to look at before it's posted.
+// What the check found in a draft, all of it, to look at before it's posted.
 export function Flags({ flags }: { flags: readonly PostFlag[] }) {
   if (!flags.length) return null;
   return (
@@ -107,7 +107,7 @@ export function Flags({ flags }: { flags: readonly PostFlag[] }) {
         {flags.map((flag) => (
           <li key={flag.says} className="wrap-anywhere">
             {flagLine(flag)}
-            <span className="text-muted">{` Look for: ${flag.found.slice(0, 6).join("; ")}`}</span>
+            <span className="text-muted">{` Look for: ${flag.found.join("; ")}`}</span>
           </li>
         ))}
       </ul>
@@ -137,7 +137,7 @@ function Words({ id, item, on, onChange }: { id: string; item: PostWords; on: bo
           className={box}
         />
         <span className="min-w-0 wrap-anywhere">
-          <span id={`${id}-name`} className="block text-[15px] text-muted">
+          <span id={`${id}-name`} className="block text-[0.9375rem] text-muted">
             {item.label}
           </span>
           <span id={`${id}-words`} className="block whitespace-pre-line">
@@ -178,7 +178,7 @@ function Session({ session, post, n, alone }: { session: PostSession; post: Proj
               </li>
             ))}
           </ul>
-          {session.placeNote && <p className="py-2.5 text-[15px] text-muted">{session.placeNote}</p>}
+          {session.placeNote && <p className="py-2.5 text-[0.9375rem] text-muted">{session.placeNote}</p>}
         </div>
         <TextField
           id={`${id}-town`}
@@ -196,9 +196,9 @@ function Session({ session, post, n, alone }: { session: PostSession; post: Proj
           <details className="border-y border-border">
             <summary className="min-h-11 cursor-pointer py-3 wrap-anywhere">
               <span className="font-medium">More you can include</span>
-              <span className="ml-3 text-[15px] text-muted">{count ? `${count} ticked` : "Nothing ticked"}</span>
+              <span className="ml-3 text-[0.9375rem] text-muted">{count ? `${count} ticked` : "Nothing ticked"}</span>
             </summary>
-            <p className="pb-3 text-[15px] text-muted">
+            <p className="pb-3 text-[0.9375rem] text-muted">
               Private until you tick it. What you tick goes to the AI, which retells it. Most phone numbers, emails,
               addresses and prices are taken out, so read each one.
             </p>
@@ -229,26 +229,29 @@ function Session({ session, post, n, alone }: { session: PostSession; post: Proj
 
 // What's in the way of a draft, and reading the project again once it's put
 // right in the tab that opened beside this one.
-function Stops({ start }: { start: PostStart }) {
+function Stops({ start, onCheck }: { start: PostStart; onCheck: () => void }) {
   const router = useRouter();
   const [checking, startChecking] = useTransition();
   const said = JSON.stringify(start.stops);
   const [checked, setChecked] = useState("");
   return (
     <div className="space-y-3">
-      <ul className="space-y-3" role="list">
-        {start.stops.map((stop) => (
-          <li key={stopLine(stop)}>
-            <p>{stopLine(stop)}</p>
-            {stop.fix && (
-              <Button href={stop.fix.href} external variant="text">
-                {stop.fix.label}
-                <span className="sr-only"> (opens in a new tab)</span>
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+      {/* Read out when a check brings another reason. */}
+      <div role="status">
+        <ul className="space-y-3" role="list">
+          {start.stops.map((stop) => (
+            <li key={stopLine(stop)}>
+              <p>{stopLine(stop)}</p>
+              {stop.fix && (
+                <Button href={stop.fix.href} external variant="text">
+                  {stop.fix.label}
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="second"
@@ -256,6 +259,7 @@ function Stops({ start }: { start: PostStart }) {
           loadingLabel="Checking…"
           onClick={() => {
             setChecked(said);
+            onCheck();
             startChecking(() => router.refresh());
           }}
         >
@@ -271,16 +275,28 @@ export default function ProjectPostFields({
   start,
   post,
   busy,
+  otherDraft,
   onScope,
 }: {
   start: PostStart;
   post: ProjectPost;
-  // Its sessions are being read.
+  // Its sessions are being read, or a draft is being written.
   busy: boolean;
+  // There's a draft about the other choice, this session or the whole booking.
+  otherDraft: boolean;
   // This session alone, or its whole booking.
   onScope: (all: boolean) => void;
 }) {
   const alone = start.sessions.length < 2;
+  // Once a check finds it ready, the button he pressed is gone, so the focus goes
+  // to what took its place.
+  const mention = useRef<HTMLHeadingElement>(null);
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!start.ready || !checked.current) return;
+    checked.current = false;
+    mention.current?.focus();
+  }, [start.ready]);
   return (
     <div className="space-y-5">
       <p className="wrap-anywhere">
@@ -290,21 +306,40 @@ export default function ProjectPostFields({
         </a>
       </p>
       {start.booking && (
-        <div role="group" aria-label="How much of the booking" className="flex flex-wrap gap-3">
-          {[false, true].map((all) => (
-            <Button key={String(all)} variant="choice" size="sm" pressed={start.booking?.all === all} disabled={busy} onClick={() => onScope(all)}>
-              {all ? `All ${start.booking?.count} sessions` : "This session"}
-            </Button>
-          ))}
+        <div className="space-y-2">
+          <div role="group" aria-label="How much of the booking" className="flex flex-wrap gap-3">
+            {[false, true].map((all) => (
+              <Button
+                key={String(all)}
+                variant="choice"
+                size="sm"
+                pressed={start.booking?.all === all}
+                disabled={busy}
+                onClick={() => {
+                  checked.current = false;
+                  onScope(all);
+                }}
+              >
+                {all ? `All ${start.booking?.count} sessions` : "This session"}
+              </Button>
+            ))}
+          </div>
+          {otherDraft && (
+            <p className="text-[0.9375rem] text-muted">
+              {`Your draft about ${start.booking.all ? "this session" : `all ${start.booking.count} sessions`} is kept for when you switch back.`}
+            </p>
+          )}
         </div>
       )}
-      {!start.ready && <Stops start={start} />}
+      {!start.ready && <Stops start={start} onCheck={() => (checked.current = true)} />}
       <Limits lines={start.limits} title={start.ready ? "Limits to keep to" : "What was said about sharing"} />
       {start.ready && (
         <>
           <div>
-            <h3 className="font-serif text-xl">What the post can mention</h3>
-            <p id="cd-mention-help" className="mt-1 text-[15px] text-muted">
+            <h3 ref={mention} tabIndex={-1} className="font-serif text-xl">
+              What the post can mention
+            </h3>
+            <p id="cd-mention-help" className="mt-1 text-[0.9375rem] text-muted">
               Untick anything you&rsquo;d rather leave out. Nothing else from the project is used unless you tick it
               below.
             </p>
