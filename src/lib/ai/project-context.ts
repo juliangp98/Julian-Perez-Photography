@@ -356,13 +356,20 @@ export function conversationLines(messages: ClientMessage[], people: PeopleFor, 
   return conversationRows(messages, people, options).join("\n\n") || "(No messages yet.)";
 }
 
-type LineOptions = { count?: number; each?: number; clientView?: boolean; booking?: PromptBooking };
+type LineOptions = {
+  count?: number;
+  each?: number;
+  clientView?: boolean;
+  booking?: PromptBooking;
+  // Put after a message that was cut.
+  cutShort?: string;
+};
 
 // The same, one line for each message.
 export function conversationRows(
   messages: ClientMessage[],
   people: PeopleFor,
-  { count = 6, each = 600, clientView = false, booking }: LineOptions = {},
+  { count = 6, each = 600, clientView = false, booking, cutShort = "" }: LineOptions = {},
 ): string[] {
   const recent = conversation(messages, people, { clientView }).slice(-count);
   const names = new Map(booking?.sessions.map((s) => [s.id, bareName(s.name)]));
@@ -370,7 +377,10 @@ export function conversationRows(
     const session = names.get(m.projectId);
     return session ? `${writerLabel(m, people)}, on ${session}` : writerLabel(m, people);
   };
-  return recent.map((m) => `${label(m)}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`);
+  return recent.map((m) => {
+    const words = withoutContacts(m.bodyText ?? "").trim();
+    return `${label(m)}: ${words.slice(0, each)}${words.length > each ? cutShort : ""}`;
+  });
 }
 
 // What the tailored call guide was made from: the inquiry, the newest message

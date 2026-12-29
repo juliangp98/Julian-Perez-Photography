@@ -108,7 +108,6 @@ export const styles = StyleSheet.create({
   // A label and its answer
   row: {
     flexDirection: "row",
-    marginBottom: 6,
   },
   label: {
     fontSize: LABEL,
@@ -186,7 +185,10 @@ export function Room({ points }: { points: number }) {
 // and a section's title above that.
 const ANSWER_ROOM = LINE * 2;
 const LABEL_ROOM = LINE + ANSWER_ROOM + 22;
-export const ROOM = { answer: ANSWER_ROOM, label: LABEL_ROOM, title: LABEL_ROOM + 72 };
+// The space under a row: its answer's own, for the reason RUNS_ON gives, and
+// part of the room the row asks for.
+export const ROW_GAP = 6;
+export const ROOM = { answer: ANSWER_ROOM + ROW_GAP + 1, label: LABEL_ROOM, title: LABEL_ROOM + 72 };
 
 // How an answer splits over two pages: at least a line under or beside its
 // label, and never a single one on the next page. The space after it is its
@@ -258,7 +260,7 @@ export function Field({ label, value }: { label: string; value: string }) {
       <Room points={ROOM.answer} />
       <View style={styles.row}>
         <Text style={[styles.label, { width: LABEL_WIDTH, flexShrink: 0, paddingRight: 10 }]}>{label}</Text>
-        <Text style={[styles.value, { flex: 1 }]} {...RUNS_ON}>
+        <Text style={[styles.value, { flex: 1, paddingBottom: ROW_GAP }]} {...RUNS_ON}>
           {value}
         </Text>
       </View>

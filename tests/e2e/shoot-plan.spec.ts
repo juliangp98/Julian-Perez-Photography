@@ -116,7 +116,8 @@ test("a wedding's plan: the facts, then each section in order, the call's words 
     "First place | Stone Barn, 1 Farm Road, Leesburg, VA 20175",
     "Package | Premium",
     // The one with its price in its name isn't said.
-    "Add-ons | Album",
+    // Its price stays off it.
+    "Add-ons | Album, Extra hour",
     "Guests | 120",
     "With me | Sam Hill, second photographer",
     "Other dates | Rehearsal dinner: June 4, 2027",
@@ -183,7 +184,7 @@ test("a wedding's plan: the facts, then each section in order, the call's words 
     "Stone Barn | 1 Farm Road, Leesburg, VA 20175",
     "Vendors use the side gate.",
     "Place | The Mill House, 4 Mill Lane, Purcellville, VA 20132",
-    "Getting ready | The Mill House, upstairs, 4 Mill Lane, Purcellville, VA 20132",
+    "Getting ready, Avery | The Mill House, upstairs, 4 Mill Lane, Purcellville, VA 20132",
   ]);
   const also = rowsOf(plan, "Also answered");
   expect(also.slice(0, 5)).toEqual([
@@ -399,13 +400,71 @@ test("an answer from the call about money is left off and counted, and so is a l
   expect(rich.leftOff.brief).toBe(2);
 });
 
+test("the couple's own places and pronouns go by the names on the form, whichever of them sent it", () => {
+  const sent = (from: string, other: string) =>
+    planOf(
+      withAnswers(wedding, {
+        fullName: from,
+        partnerFullName: other,
+        gettingReady: "Yes",
+        gettingReadyAddress: "The inn, 2 Elm St",
+        partnerGettingReady: "Yes",
+        partnerGettingReadyAddress: "The Reed house, 9 Oak St",
+        partnerPronouns: "he/him & she/her",
+        phone: "(555) 555-0188",
+      }),
+      { full: true },
+    );
+  const byClient = sent("Avery Lane", "Jordan Reed");
+  expect(rowsOf(byClient, "Places")).toEqual(
+    expect.arrayContaining(["Getting ready, Avery | The inn, 2 Elm St", "Getting ready, Jordan | The Reed house, 9 Oak St"]),
+  );
+  expect(rowsOf(byClient, "People and vendors")).toContain("Pronouns | he/him & she/her");
+  // The plan is headed by the client, and the partner filled this one in.
+  const byPartner = sent("Jordan Reed", "Avery Lane");
+  expect(byPartner.names).toBe("Avery Lane and Jordan Reed");
+  expect(rowsOf(byPartner, "Places")).toEqual(
+    expect.arrayContaining(["Getting ready, Jordan | The inn, 2 Elm St", "Getting ready, Avery | The Reed house, 9 Oak St"]),
+  );
+  expect(rowsOf(byPartner, "People and vendors")).toContain("Pronouns, Jordan first | he/him & she/her");
+  expect(rowsOf(byPartner, "People and vendors").join("\n")).toContain("(555) 555-0188 | Jordan");
+});
+
+test("an answer to a question only their first package asked still prints once the project has another", () => {
+  const project = (answers: Record<string, unknown>, service: ServiceSlug): PlanProject => ({
+    ...nothing,
+    serviceType: service,
+    questionnaireSnapshot: JSON.stringify(answers),
+  });
+  const party = project({ package: "Gathering", topThree: "Nana's toast" }, "family-celebrations");
+  for (const formPackage of ["Gathering", "Celebration"]) {
+    expect(wordsOf(planOf(party, { formPackage })), formPackage).toContain("Nana's toast");
+  }
+});
+
+test("a plan's hours run to when the day ends, and otherwise name what they are", () => {
+  const show = { ...nothing, serviceType: "concerts-performances", questionnaireSnapshot: JSON.stringify({ soundcheckTime: "17:00", doorsTime: "19:00", showStart: "20:00" }) };
+  expect(planOf(show).glance.map((b) => textsOf(b).filter(Boolean).join(" | "))).toContain("Times | Soundcheck 5:00 PM, show starts 8:00 PM");
+});
+
+test("a short name says what was asked, so a yes or a no can't read as something else", () => {
+  expect(FORM_HOMES.graduation.permitAssistance).toMatchObject({ label: "I'm to get the permit" });
+  expect(CALL_HOMES.couples?.["event.venues"]).toMatchObject({ label: "Both in one place" });
+  expect(CALL_HOMES.family?.["priorities.sharing-limits"]).toMatchObject({ label: "Rather not be online" });
+  // A wish said on the call never stands under the form's own word on whether
+  // the venue allows one.
+  expect(SERVICE_CALL_HOMES["wedding-films"]?.["film.drone"]).toMatchObject({ label: "Would like drone shots" });
+});
+
 test("what counts as money, and what only looks like it", () => {
-  for (const text of ["$3,000", "about 3,000 dollars", "3k", "under 5k", "our budget is 5k", "two grand", "2.5k to 3.5k", "five hundred dollars"]) {
+  for (const text of ["$3,000", "about 3,000 dollars", "3k", "under 5k", "our budget is 5k", "two grand", "2.5k to 3.5k", "five hundred dollars",
+    "4-5k", "4 to 5k", "3000$", "USD 3000", "2000 euros", "four grand max", "3 Grand.", "a couple of grand", "three thousand", "25 hundred", "can we do 3,000 in two payments?", "under 500", "no more than 2500", "We'd pay 10k"]) {
     expect(namesAmount(text), text).toBe(true);
     expect(withoutAmounts(text), text).toContain("[amount]");
     expect(namesAmount(withoutAmounts(text)), text).toBe(false);
   }
-  for (const text of ["the 5K starts at 8", "120 guests", "2,500 square feet", "a dollar dance", "two grand entrances", "May 2027", "4:30"]) {
+  for (const text of ["the 5K starts at 8", "120 guests", "2,500 square feet", "a dollar dance", "two grand entrances", "May 2027", "4:30",
+    "21 Grand Street", "11800 Grand Park Ave", "5 Grand Central", "2 grand pianos", "a grand old barn", "ceremony at 4:30, Grand Ballroom at 6", "18:00 Grand entrance", "4K delivery", "About 2k people", "About 3k square feet", "1,200 photos", "three thousand people", "up to 500 guests", "4 to 5"]) {
     expect(namesAmount(text), text).toBe(false);
     expect(withoutAmounts(text), text).toBe(text);
   }
@@ -429,7 +488,7 @@ const HANDED: Record<QuestionnaireSlug, string> = {
   "engagements-couples":
     "fullName eventDate partnerFullName vibe proposalDate proposalTimeOfDay proposalLocation proposalArrival proposalHidingPlan proposalSignal proposalAccomplices proposalAfterPlan proposalRingDetails proposalBackupPlan sessionPurpose timeOfDay locationIdeas outfitCount outfitIdeas propsPetsDetails vibeReferences inspirationFiles nervousAbout saveTheDateDeadline anythingElse",
   "cultural-milestones":
-    "fullName eventDate honoreeName celebrationType celebrationOther language religiousService venueName venueAddress ceremonyTime ceremonyRestrictions receptionVenue guestCount courtSize traditions specialMoments mustTakePhotos inspirationFiles anythingElse",
+    "fullName eventDate honoreeName celebrationType celebrationOther language religiousService venueName venueAddress ceremonyTime ceremonyRestrictions receptionVenue guestCount courtSize preEventLocation traditions specialMoments mustTakePhotos inspirationFiles anythingElse",
   "family-portraits":
     "fullName eventDate adultCount kidCount youngKidAges accessibilityNotes pets petDetails totalHeadcount travelingFamily lastMinuteAdditions groupCombos outfitPalette outfitChanges inspirationFiles wardrobeNervousAbout vibe indoorOutdoor locationIdeas secondLocation timeOfDay backupPlan offLimits endUse anythingElse",
   "family-celebrations":
@@ -586,9 +645,9 @@ test("the lines beside the button say what isn't on the copy that's ticked", () 
 });
 
 test("the file is named for the shoot's day, and never for a person", () => {
-  expect(shootPlanFilename("2027-06-05")).toBe("2027-06-05 Shoot plan.pdf");
-  expect(shootPlanFilename("June 5, 2027")).toBe("2027-06-05 Shoot plan.pdf");
-  for (const none of [undefined, "", "Fall 2027", 'Avery"s day']) expect(shootPlanFilename(none)).toBe("Shoot plan.pdf");
+  expect(shootPlanFilename("2027-06-05", false)).toBe("2027-06-05 Shoot plan.pdf");
+  expect(shootPlanFilename("June 5, 2027", true)).toBe("2027-06-05 Shoot plan, Julian's copy.pdf");
+  for (const none of [undefined, "", "Fall 2027", 'Avery"s day']) expect(shootPlanFilename(none, false)).toBe("Shoot plan.pdf");
 });
 
 // ── The PDF ──
@@ -654,4 +713,7 @@ test("wherever a page ends, no title, name or heading is left alone at its foot"
     const drawn = await drawAll("shoot-plan", upTo(40).map((n) => planOf(withAnswers(wedding, { [answer]: lines(n) }), { brief: BRIEF })));
     drawn.forEach((d, i) => expect(breaks(d), `${answer}, ${i + 1} lines`).toEqual([]));
   }
+  // The first answer under a title, with only the space after it past the foot.
+  const first = await drawAll("shoot-plan", upTo(40).map((n) => planOf(withAnswers(portrait, { vibe: lines(n) }), { full: false })));
+  first.forEach((d, i) => expect(breaks(d), `the feel, ${i + 1} lines`).toEqual([]));
 });

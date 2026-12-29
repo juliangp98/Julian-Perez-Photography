@@ -116,7 +116,7 @@ export async function buildShootBrief(
       notes: clean(call.notes),
     },
     plan: clean(record.planSummary ?? ""),
-    messages: conversationRows(messages, people, { count: BRIEF_MESSAGES, booking }),
+    messages: conversationRows(messages, people, { count: BRIEF_MESSAGES, each: 800, booking, cutShort: " (Cut short.)" }),
   });
   const raw = await generateText({
     system,

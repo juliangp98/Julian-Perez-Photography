@@ -22,6 +22,7 @@ import {
   Paragraph,
   Room,
   ROOM,
+  ROW_GAP,
   RUNS_ON,
   SectionHeader,
   styles,
@@ -67,7 +68,7 @@ function Line({ label, text, from }: { label: string; text: string; from?: strin
       {label ? <Room points={ROOM.answer} /> : null}
       <View style={styles.row}>
         <Text style={[styles.label, { width: NAME_WIDTH, flexShrink: 0, paddingRight: 10 }]}>{label}</Text>
-        <Text style={[styles.value, { flex: 1 }]} {...RUNS_ON}>
+        <Text style={[styles.value, { flex: 1, paddingBottom: ROW_GAP }]} {...RUNS_ON}>
           {text}
           <From>{from}</From>
         </Text>

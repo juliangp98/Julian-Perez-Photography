@@ -813,6 +813,12 @@ export function isSurprise(
   return (proposals.length ? proposals : named ? sessions.filter(couldBe) : []).some((s) => !passed(s));
 }
 
+// Whether a project's own row says it's a surprise, or may be one: for the owner
+// alone, when its booking couldn't be read and isSurprise can't be asked in full.
+export function mayBeSurprise(project: SurpriseSession): boolean {
+  return isSurprise(project) || namesSurprise(project.package) || namesSurprise(project.includedIn);
+}
+
 // What the rule below reads of a session: what the surprise rule does, and who
 // the couple on it are.
 export type CoupleSession = SurpriseSession & Pick<BookingSession, "email" | "partnerEmail">;
