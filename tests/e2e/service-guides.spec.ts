@@ -55,11 +55,14 @@ const OLD_NOTES: Record<string, string> = {
 type Drawn = { rows: ReturnType<typeof rowsOf>; note?: string; services: { slug: string }[] };
 const drawnOf = (s: ServiceCategory, on = services): Drawn => ({ rows: rowsOf(s), note: olderNote(s), services: on });
 async function drawn(each: Drawn[]): Promise<string[]> {
-  const { stdout } = await promisify(execFile)(
+  const drawing = promisify(execFile)(
     process.execPath,
-    ["--import", "tsx", "tests/e2e/support/render-planning-more.tsx", JSON.stringify(each)],
+    ["--import", "tsx", "tests/e2e/support/render-planning-more.tsx"],
     { timeout: 30_000 },
   );
+  // Each has every service with it, which is more than Linux takes as one argument.
+  drawing.child.stdin?.end(JSON.stringify(each));
+  const { stdout } = await drawing;
   return JSON.parse(stdout) as string[];
 }
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
