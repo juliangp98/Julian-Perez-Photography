@@ -176,11 +176,15 @@ let asked = null;
 let refusal = null;
 
 // A spec's own requests of this server: /__mark starts the notes afresh,
-// /__asked gives them and stops, /__refuse?name=&nth= sets the refusal, and
+// /__asked gives them and stops
+// (/__sofar gives them and goes on), /__refuse?name=&nth=&has= sets the refusal, and
 // /__refused says whether it happened and clears it.
 function steer(url, res) {
   if (url.pathname === "/__mark") asked = [];
-  else if (url.pathname === "/__refuse") refusal = { name: url.searchParams.get("name"), left: Number(url.searchParams.get("nth")) };
+  else if (url.pathname === "/__sofar") return say(res, 200, asked ?? []);
+  else if (url.pathname === "/__refuse") {
+    refusal = { name: url.searchParams.get("name"), has: url.searchParams.get("has") ?? "", left: Number(url.searchParams.get("nth")) };
+  }
   else if (url.pathname === "/__asked") {
     const notes = asked ?? [];
     asked = null;
@@ -193,6 +197,13 @@ function steer(url, res) {
   return say(res, 200, true);
 }
 
+// Whether the refusal set is of an ask like this one.
+function refused(method, ask) {
+  const at = ask.split("?")[0];
+  if (refusal.name !== at && refusal.name !== `${method} ${at}`) return false;
+  return decodeURIComponent(ask.replace(/\+/g, " ")).includes(refusal.has);
+}
+
 const server = http.createServer((req, res) => {
   if (req.url === "/__health") return say(res, 200, { ok: true });
   const steers = req.url?.startsWith("/__");
@@ -202,7 +213,7 @@ const server = http.createServer((req, res) => {
   const ask = req.url.slice(PREFIX.length + 1);
   asked?.push(`${req.method} ${ask}`);
   // Not a status supabase-js asks again after by itself.
-  if (refusal?.left && ask.split("?")[0] === refusal.name && --refusal.left === 0) {
+  if (refusal?.left && refused(req.method, ask) && --refusal.left === 0) {
     return say(res, 500, { code: "XX000", message: "Refused by the suite." });
   }
   const onward = http.request(

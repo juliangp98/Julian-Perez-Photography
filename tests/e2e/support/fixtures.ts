@@ -66,6 +66,8 @@ export type Fakes = {
     cutOff?: string[];
     // How long each AI answer, and each text's, is held first.
     aiDelayMs?: number;
+    // Holds each AI answer asked for while it's set, until release().
+    aiHold?: boolean;
     smsDelayMs?: number;
     emailFailures?: number;
     blobDeleteFailures?: number;
@@ -103,6 +105,8 @@ export type Fakes = {
     // rate_limit_exceeded, a 404 not_found), before any emailGetFailures.
     emailGetStatus?: { status: number; name?: string } | null;
   }): Promise<void>;
+  // Lets the held AI answers go.
+  release(): Promise<void>;
   // Clears everything the stand-ins hold (DELETE /__calls): the record of
   // calls, the sends and the idempotency keys Resend's stand-in remembers,
   // received mail, the script and the Blob files, as a day later when
@@ -232,6 +236,9 @@ export const test = base.extend<{
         (await ctx.get(`/__calls${provider ? `?provider=${provider}` : ""}`)).json(),
       script: async (script) => {
         await ctx.post("/__script", { data: script });
+      },
+      release: async () => {
+        await ctx.post("/__release");
       },
       inbound: async (email) => {
         await ctx.post("/__inbound", { data: email });

@@ -1,5 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
+import { assessAnother, untilProjectRead } from "./support/after-answer";
 import {
   addMessage,
   newProject,
@@ -16,6 +17,8 @@ import { freshMessageId, seedEmailInquiry } from "./support/inbound";
 import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { mailHash, mailKey } from "../../src/lib/email/inbound";
+import { LEFT_OUT_DETAIL } from "../../src/lib/message-visibility";
+import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Mail to julian@ (/api/email/direct): the Cloudflare Email Worker hands each
 // message over, raw, once it has gone on to Gmail. A client's email is filed
@@ -869,6 +872,7 @@ test.describe("with the test store", () => {
   test("a stranger's photography question starts a new inquiry with the email on its thread, assessed after the answer; again, it's one project", async ({
     request,
     fakes,
+    adminRequest,
     adminPage,
   }) => {
     const sentBefore = (await fakes.calls("resend")).length + (await fakes.calls("twilio")).length;
@@ -949,9 +953,10 @@ test.describe("with the test store", () => {
     await expect
       .poll(async () => (await projectsFor(raceEmail))[0]?.ai_results?.triage?.result?.summary, { timeout: 15_000 })
       .toBe("A June wedding in Leesburg.");
-    // Assessed once: only the delivery that wrote the row asks the model.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    expect((await fakes.calls("ai")).length).toBe(raceAsked + 1);
+    // Assessed once: only the delivery that wrote the row asks the model. A
+    // second question would have been asked beside the one just saved.
+    const after = await assessAnother(adminRequest);
+    expect((await fakes.calls("ai")).length).toBe(raceAsked + 1 + after);
   });
 
   test("an emailed inquiry's row keeps its cleaned HTML and its files; one over 4 MB keeps its text and says so; one whose body never came starts nothing", async ({
@@ -1012,6 +1017,7 @@ test.describe("with the test store", () => {
   test("a project its email made with no row yet gets the row from the same email, assessed unless it was already", async ({
     request,
     fakes,
+    adminRequest,
   }) => {
     // A project as create_email_inquiry makes one from an email, with no row.
     const madeFrom = async (email: string, messageId: string) => {
@@ -1054,11 +1060,13 @@ test.describe("with the test store", () => {
     await patchProject(other, { ai_results: { triage: own } });
     const asked = (await fakes.calls("ai")).length;
     const again = rawEmail({ from: assessed, to: JULIAN, subject: "Family photos", text: ASKING, messageId: assessedId });
-    expect((await (await deliver(request, again)).json()).reason).toBe("duplicate");
-    expect(await filedRows(other)).toHaveLength(1);
     // The check that skips the assessment runs after the answer.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    expect((await fakes.calls("ai")).length).toBe(asked);
+    await untilProjectRead(other, async () => {
+      expect((await (await deliver(request, again)).json()).reason).toBe("duplicate");
+    });
+    expect(await filedRows(other)).toHaveLength(1);
+    const after = await assessAnother(adminRequest);
+    expect((await fakes.calls("ai")).length).toBe(asked + after);
     expect((await projectsFor(assessed))[0]?.ai_results?.triage?.result?.summary).toBe("Assessed when it came in.");
   });
 
@@ -1378,6 +1386,36 @@ test.describe("with the test store", () => {
       const second = await (await deliver(request, rawEmail({ from: partner, to: JULIAN, text: "About the wedding day." }))).json();
       expect(second).toMatchObject({ filed: true, reason: "filed", projectId: couple.id });
       expect((await directRows(own.id)).map((r) => r.body_text)).toEqual(["About my headshots."]);
+    });
+
+    test("the partner of a surprise, writing to julian@, is filed for him alone, and nothing goes out", async ({
+      request,
+      adminRequest,
+      portalPage,
+      fakes,
+    }) => {
+      const partner = person("partner surprise");
+      const p = await newProject(adminRequest, "Direct surprise", {
+        serviceType: "engagements-couples",
+        partner: { email: partner, name: "Sam Lane" },
+      });
+      await patchProject(p.id, {
+        package: "Surprise Proposal",
+        event_date: shiftDay(studioToday(), { days: 60 }),
+      });
+      const before = (await fakes.calls("resend")).length;
+      const text = "What are we doing on Saturday?";
+      const res = await deliver(request, rawEmail({ from: partner, to: JULIAN, subject: "Saturday", text }));
+      expect(await res.json()).toMatchObject({ ok: true, filed: true, reason: "filed", projectId: p.id });
+      const [row] = await directRows(p.id);
+      expect(row).toMatchObject({ status: "unverified", status_detail: LEFT_OUT_DETAIL, body_text: text });
+      expect((await fakes.calls("resend")).length).toBe(before);
+
+      // The client, signed in, sees nothing of it.
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(portal.getByRole("region", { name: "Your next step" })).toBeVisible();
+      expect(await portal.content()).not.toContain(text);
     });
 
     // The portal invite's answer can quote its sign-in link with nothing

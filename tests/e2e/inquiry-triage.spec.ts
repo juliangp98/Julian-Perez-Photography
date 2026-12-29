@@ -1,5 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall, type Fakes } from "./support/fixtures";
+import { assessAnother, untilProjectRead } from "./support/after-answer";
 import { patchProject, readProject, stampedAddress } from "./support/test-store";
 
 // Every new inquiry is assessed by AI before the owner email goes out: the email
@@ -234,11 +235,10 @@ test.describe("an assessment that comes after the alert went", () => {
       ?.result?.summary;
   const asked = async (fakes: Fakes) => (await fakes.calls("ai")).filter((c) => c.path === "/chat/completions");
 
-  // Sends an inquiry whose assessment takes `aiDelayMs`, longer than the alert
-  // waits, and answers the project it's filed on, with the assessment still
-  // to come.
-  async function sendAhead(request: APIRequestContext, fakes: Fakes, tag: string, aiDelayMs: number) {
-    await fakes.script({ replies: [assessment()], aiDelayMs });
+  // Sends an inquiry whose assessment is held past the alert's wait, and
+  // answers the project it's filed on, with the assessment still to come.
+  async function sendAhead(request: APIRequestContext, fakes: Fakes, tag: string) {
+    await fakes.script({ replies: [assessment()], aiHold: true });
     const res = await request.post("/api/inquire", { data: { ...inquiry(stampedAddress(tag)), phone: "(703) 555-0177" } });
     expect(res.status()).toBe(200);
     const text = String((await ownerEmail(fakes))?.body?.text);
@@ -248,17 +248,19 @@ test.describe("an assessment that comes after the alert went", () => {
     expect(await summaryOn(id)).toBeUndefined();
     return id;
   }
-  // The held answer has come, and what follows it has had its time.
-  async function settled(fakes: Fakes) {
-    await expect.poll(async () => (await asked(fakes))[0]?.status, { timeout: 30_000 }).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  // Lets the held answer go, and waits for the site to read the project it
+  // would save it on, and for anything it writes after that.
+  async function releaseAndSettle(fakes: Fakes, adminRequest: APIRequestContext, id: string) {
+    await untilProjectRead(id, () => fakes.release());
+    await assessAnother(adminRequest);
   }
 
   test("is saved on the project, with no second email, text or question to the AI", async ({ request, fakes }) => {
     test.slow();
-    const id = await sendAhead(request, fakes, "triage late", 12_000);
+    const id = await sendAhead(request, fakes, "triage late");
     const emails = (await fakes.calls("resend")).length;
     const texts = (await fakes.calls("twilio")).length;
+    await fakes.release();
     await expect.poll(() => summaryOn(id), { timeout: 30_000 }).toBe(LATE);
     expect(await asked(fakes)).toHaveLength(1);
     expect(await fakes.calls("resend")).toHaveLength(emails);
@@ -267,20 +269,21 @@ test.describe("an assessment that comes after the alert went", () => {
 
   test("never replaces one Julian asked for meanwhile", async ({ request, adminRequest, fakes }) => {
     test.slow();
-    const id = await sendAhead(request, fakes, "triage late own", 16_000);
+    const id = await sendAhead(request, fakes, "triage late own");
     const own = "Julian's own look at it.";
-    await fakes.script({ replies: [assessment({ summary: own })], aiDelayMs: 0 });
+    await fakes.script({ replies: [assessment({ summary: own })], aiHold: false });
     expect((await adminRequest.post("/api/admin/ai", { data: { projectId: id, kind: "triage" } })).status()).toBe(200);
     expect(await summaryOn(id)).toBe(own);
-    await settled(fakes);
+    await releaseAndSettle(fakes, adminRequest, id);
     expect(await summaryOn(id)).toBe(own);
   });
 
-  test("isn't saved once the project holds another message", async ({ request, fakes }) => {
+  test("isn't saved once the project holds another message", async ({ request, adminRequest, fakes }) => {
     test.slow();
-    const id = await sendAhead(request, fakes, "triage late changed", 14_000);
+    const id = await sendAhead(request, fakes, "triage late changed");
     await patchProject(id, { inquiry_message: "We've changed our plans to a spring wedding." });
-    await settled(fakes);
+    await fakes.script({ aiHold: false });
+    await releaseAndSettle(fakes, adminRequest, id);
     expect(await summaryOn(id)).toBeUndefined();
   });
 });

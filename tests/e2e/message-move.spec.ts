@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
+import { assessAnother, untilProjectRead } from "./support/after-answer";
 import {
   addMessage,
   newProject,
@@ -547,13 +548,15 @@ test.describe("with the test store", () => {
     const asked = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [JSON.stringify(TRIAGE)] });
 
-    const again = await answer(request, { projectId: p.id, messageId: assessedRow, to: "new" });
+    // The check that skips the assessment runs after the answer.
+    let again!: Awaited<ReturnType<typeof answer>>;
+    await untilProjectRead(assessed.id, async () => {
+      again = await answer(request, { projectId: p.id, messageId: assessedRow, to: "new" });
+    });
     expect(again).toEqual({ status: 200, body: { ok: true, projectId: assessed.id, label: labelOf(assessed) } });
     expect((await readMessage(assessedRow, "project_id"))?.project_id).toBe(assessed.id);
-    // The check that skips the assessment runs after the answer, so it gets
-    // the time an assessment takes above before the model is counted.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    expect((await fakes.calls("ai")).length).toBe(asked);
+    const after = await assessAnother(request);
+    expect((await fakes.calls("ai")).length).toBe(asked + after);
     expect((await projectsFor(assessedSender))[0]?.ai_results?.triage?.result?.summary).toBe("Assessed when it came in.");
   });
 
