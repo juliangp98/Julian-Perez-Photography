@@ -14,11 +14,14 @@ export type Answers = Record<string, string | string[]>;
 export async function drawAll(plan: CouplesPlan, answers: Answers[], file?: boolean): Promise<DrawnPlan[]>;
 export async function drawAll(plan: "shoot-plan", plans: ShootPlan[], file?: boolean): Promise<DrawnPlan[]>;
 export async function drawAll(plan: string, given: unknown[], file = false): Promise<DrawnPlan[]> {
-  const { stdout } = await promisify(execFile)(
+  const drawing = promisify(execFile)(
     process.execPath,
-    ["--import", "tsx", "tests/e2e/support/render-plan.tsx", plan, JSON.stringify(given), ...(file ? ["pdf"] : [])],
+    ["--import", "tsx", "tests/e2e/support/render-plan.tsx", plan, "-", ...(file ? ["pdf"] : [])],
     { timeout: 100_000, maxBuffer: 64 * 1024 * 1024 },
   );
+  // Many plans are more than Linux takes as one argument.
+  drawing.child.stdin?.end(JSON.stringify(given));
+  const { stdout } = await drawing;
   const plans = JSON.parse(stdout.trim().split("\n").at(-1)!) as DrawnPlan[];
   // The fonts are in the file, so it's never a bare page.
   for (const { size } of plans) expect(size).toBeGreaterThan(5000);

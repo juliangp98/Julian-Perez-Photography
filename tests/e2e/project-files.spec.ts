@@ -309,7 +309,8 @@ test.describe("removing an entry", () => {
     const alert = links.getByRole("alert");
     // Removes one row, and waits for the refreshed list to drop it.
     const removeRow = async (label: string) => {
-      await links.getByRole("listitem").filter({ hasText: label }).getByRole("button", { name: "Remove" }).click();
+      const row = links.getByRole("listitem").filter({ has: page.getByRole("link", { name: label }) });
+      await row.getByRole("button", { name: "Remove" }).click();
       await expect(links.getByRole("link", { name: label })).toHaveCount(0);
     };
 

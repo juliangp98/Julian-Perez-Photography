@@ -1,12 +1,14 @@
 // Draws a plan PDF and prints what stands on each of its pages, with the size
 // of the finished file. The first argument names the plan (weddings,
 // wedding-films or shoot-plan) and the second gives the answers as JSON, a list
-// of them for a plan each, or "made-up" for a whole plan of made-up ones. The
-// shoot plan is given what it says (ShootPlan) in place of answers. A third, "pdf",
-// prints the file itself too, in base64. The words are read from the pages as
+// of them for a plan each, "-" to read that from what's piped in, or "made-up"
+// for a whole plan of made-up ones. The shoot plan is given what it says
+// (ShootPlan) in place of answers. A third, "pdf", prints the file itself too,
+// in base64. The words are read from the pages as
 // they were laid out, since a PDF keeps them as glyph numbers. Run with node
 // --import tsx.
 
+import { text } from "node:stream/consumers";
 import { cloneElement, type ReactElement } from "react";
 import { renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
 import { WeddingDayPlan } from "../../../src/lib/pdf/wedding-day-plan";
@@ -65,7 +67,8 @@ async function draw(plan: keyof typeof PLANS, answers: Answers, withFile: boolea
 
 async function main() {
   const [plan, given, file] = process.argv.slice(2) as [keyof typeof PLANS, string, string?];
-  const answers: Answers | Answers[] = given === "made-up" ? MADE_UP[plan as keyof typeof MADE_UP] : JSON.parse(given);
+  const answers: Answers | Answers[] =
+    given === "made-up" ? MADE_UP[plan as keyof typeof MADE_UP] : JSON.parse(given === "-" ? await text(process.stdin) : given);
   const drawn: DrawnPlan[] = [];
   for (const one of [answers].flat()) drawn.push(await draw(plan, one, file === "pdf"));
   process.stdout.write(`\n${JSON.stringify(Array.isArray(answers) ? drawn : drawn[0])}`);
