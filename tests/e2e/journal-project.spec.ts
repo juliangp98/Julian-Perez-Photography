@@ -94,6 +94,13 @@ test.describe("from a project", () => {
     await page.getByRole("button", { name: DRAFT }).click();
     await expect(page.getByText(String(post.title), { exact: true })).toBeVisible();
   };
+  // The button just pressed fades back first: halfway, its words are faint.
+  const expectReadable = async (page: Page) => {
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
+    const scan = await new AxeBuilder({ page }).options({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } }).include("#journal-post").analyze();
+    expect(scan.violations.map((v) => `${v.id}: ${v.nodes[0].target}`)).toEqual([]);
+  };
   const lastPrompt = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }) => JSON.stringify(chats(await fakes.calls("ai")).at(-1)?.body ?? "");
   const logOf = async (id: string) =>
     ((await readProject(id, "status_history")).status_history as { note?: string; journal?: string }[]).filter((h) => h.journal);
@@ -483,8 +490,7 @@ test.describe("from a project", () => {
     for (const p of [wedding, engagement, film]) expect(await logOf(p.id), p.id).toMatchObject([{ journal: POST.title }]);
 
     // With every session open, on a phone and with the text at twice its size.
-    const scan = await new AxeBuilder({ page }).options({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } }).include("#journal-post").analyze();
-    expect(scan.violations.map((v) => `${v.id}: ${v.nodes[0].target}`)).toEqual([]);
+    await expectReadable(page);
     await expectFitsPhone(page);
     const twice = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
     await expectFitsPhone(page);
@@ -577,8 +583,7 @@ test.describe("from a project", () => {
       const box = await row.locator("xpath=ancestor::label").boundingBox();
       expect(box!.height).toBeGreaterThanOrEqual(44);
     }
-    const scan = await new AxeBuilder({ page }).options({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } }).include("#journal-post").analyze();
-    expect(scan.violations.map((v) => `${v.id}: ${v.nodes[0].target}`)).toEqual([]);
+    await expectReadable(page);
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
     await expectFitsPhone(page);
   });
