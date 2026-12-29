@@ -19,6 +19,8 @@ export type AskPost = {
   // What's ticked, by key: a fact or a private thing.
   facts?: string[];
   more?: string[];
+  // The same, for the first session alone.
+  firstMore?: string[];
   lines?: string;
   town?: string;
   // The post the AI gives back, or how it fails: "echoes" answers an error that
@@ -73,7 +75,7 @@ async function main() {
       void logged.push(said.map((one) => (one instanceof Error ? `${one.stack} ${JSON.stringify(one)}` : typeof one === "string" ? one : JSON.stringify(one))).join(" "));
   }
 
-  const { seed, facts, more = [], lines, town, answer, fails, stale, also, others, shown }: AskPost = JSON.parse(process.argv[2]);
+  const { seed, facts, more = [], lines, town, answer, fails, stale, also, others, shown, firstMore = [] }: AskPost = JSON.parse(process.argv[2]);
   const sent: string[] = [];
   const noted: string[] = [];
   const all = JSON.stringify([seed, others]);
@@ -115,10 +117,10 @@ async function main() {
         project: seed.record.id,
         all: !!others,
         sessions: (start.sessions.length ? start.sessions : [{ id: seed.record.id, facts: [], more: [] }])
-          .map((s) => ({
+          .map((s, i) => ({
             id: s.id,
             facts: s.facts.filter((f) => (facts ? facts.includes(f.key) : f.on)).map(tick("facts")),
-            more: s.more.flatMap((g) => g.items).filter((w) => more.includes(w.key)).map(tick("more")).concat(also ? [{ key: also, print: "guessed" }] : []),
+            more: s.more.flatMap((g) => g.items).filter((w) => more.includes(w.key) || (!i && firstMore.includes(w.key))).map(tick("more")).concat(also ? [{ key: also, print: "guessed" }] : []),
             town,
           }))
           .slice(shown === "one fewer" ? 1 : 0)

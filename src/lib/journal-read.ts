@@ -22,8 +22,9 @@ import { eventDay, studioToday } from "@/lib/field-format";
 import { isFinished, journalOffer, postOffer, type PostOffer } from "@/lib/journal-offer";
 import type { PostProjectChoice } from "@/lib/journal-words";
 import { plainError } from "@/lib/plain-error";
-import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
+import { sessionName, sessionNames } from "@/lib/project-name";
 import { sharingView } from "@/lib/sharing-words";
+import { listedName } from "@/lib/today-list";
 
 // What a post may be started from on a project, or, with `all`, on every session
 // of its booking. Null for a project that isn't there. Throws when any of it
@@ -54,10 +55,10 @@ export async function readPostOffer(id: string, route: string, { all = false }: 
       sharing: sharingView(session, near[i], (row) => names.get(row.id) ?? sessionName(row)),
       messages: thread.messages,
       people: thread.rowPeople,
-      name: whole ? (names.get(session.id) ?? sessionName(session)) : projectDisplayName(record),
+      name: whole ? (names.get(session.id) ?? sessionName(session)) : listedName(record),
     }),
   );
-  const opened = { id: record.id, name: projectDisplayName(record), href: `/admin/projects/${record.id}` };
+  const opened = { id: record.id, name: listedName(record), href: `/admin/projects/${record.id}` };
   return postOffer(offers, opened, known?.sessions.length ?? 1);
 }
 
@@ -73,12 +74,13 @@ async function sessionsOf(record: ClientRecordFull, sessions: ClientRecordFull[]
   return read.map((s) => (s.id === record.id ? record : s));
 }
 
-// The projects a post can be started from, by name, the newest shoot first: the
-// ones that are over. Whether a draft can be made of one yet, it says itself.
+// The projects a post can be started from, the newest shoot first, each named as
+// the hub's own lists name it, with whose it is where a bundle named it: the ones
+// that are over. Whether a draft can be made of one yet, it says itself.
 export async function listPostProjects(today: string = studioToday()): Promise<PostProjectChoice[]> {
   const day = (r: { eventDate?: string }) => eventDay(r.eventDate);
   return (await listShotProjects())
     .filter((r) => isFinished(r, today))
     .sort((a, b) => (day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : 0))
-    .map((r) => ({ id: r.id, name: projectDisplayName(r) }));
+    .map((r) => ({ id: r.id, name: listedName(r) }));
 }

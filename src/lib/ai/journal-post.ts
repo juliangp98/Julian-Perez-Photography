@@ -15,13 +15,14 @@ import type { PostInside } from "@/lib/journal-offer";
 import type { PostFact, PostWords } from "@/lib/journal-words";
 import { withoutAmounts } from "@/lib/money";
 import { withoutAddresses } from "@/lib/place-name";
+import { namesIn } from "@/lib/post-check";
 
 // One session of the post: what's ticked of it, and what the rules go by.
 export type JournalSession = {
   facts: readonly Pick<PostFact, "key" | "label" | "value">[];
-  more: readonly Pick<PostWords, "key" | "label" | "text" | "after">[];
+  more: readonly Pick<PostWords, "key" | "label" | "text" | "sent">[];
   town?: string;
-  inside: Pick<PostInside, "made" | "kids" | "addresses">;
+  inside: Pick<PostInside, "made" | "kids" | "addresses" | "when">;
 };
 export type JournalInput = { sessions: readonly JournalSession[]; lines?: string; postType?: string };
 
@@ -40,7 +41,7 @@ export const cleaned = (text: string, addresses: readonly string[] = []): string
     ),
     // "Can go to 5k" is a budget as often as a race, and a post loses nothing
     // without either.
-  ).replace(/\b\d+(?:\.\d+)?k\b/gi, "[amount]");
+  ).replace(/\b\d{1,3}(?:\.\d+)?k\b/gi, "[amount]");
 
 // One line of a fact: no line break or quote to start another with.
 const oneLine = (text: string) => kept(text).replace(/\s+/g, " ").replace(/"/g, "'");
@@ -48,7 +49,8 @@ const oneLine = (text: string) => kept(text).replace(/\s+/g, " ").replace(/"/g, 
 // What kind of words each ticked thing is, by its key, naming no one.
 const SOURCES: [prefix: string, heading: (label: string) => string][] = [
   ["vendor:", (label) => `Booked for the day. The question was: ${label}`],
-  ["call:", (label) => `From my notes on our call. The question was: ${label}`],
+  // One written for this client may name someone, and goes without its words then.
+  ["call:", (label) => (namesIn(label).length ? "From my notes on our call, about a question I asked" : `From my notes on our call. The question was: ${label}`)],
   ["call-notes", () => "From my notes on our call"],
   ["summary:", () => "From my summary of our call"],
   ["plan", () => "The plan I wrote for them"],
@@ -81,17 +83,54 @@ const perSession = (sessions: readonly JournalSession[], rule: (session: Journal
   return new Set(rules).size === 1 ? rules[0] : rules.map((said, i) => `Session ${i + 1}: ${said}`).join(" ");
 };
 
+// Whether each session is known to come after the one before it, or to share its
+// day, so they can be told in their order.
+const oneDay = (when: PostInside["when"]) => (when && when.from === when.to ? when.from : undefined);
+const inOrder = (sessions: readonly JournalSession[]): boolean =>
+  sessions.slice(1).every(({ inside: { when } }, i) => {
+    const before = sessions[i].inside.when;
+    return !!when && !!before && (before.to < when.from || (!!oneDay(when) && oneDay(when) === oneDay(before)));
+  });
+
+// When words were written: before their own session, or after it, and then which
+// other sessions had still to come. A session whose day isn't known counts as
+// still to come.
+type Told = { before: boolean; ahead: number[] };
+function toldWhen(word: JournalSession["more"][number], own: number, sessions: readonly JournalSession[]): Told {
+  const ahead = sessions.flatMap(({ inside: { when } }, i) => (word.sent && when && word.sent > when.to ? [] : [i]));
+  return { before: ahead.includes(own), ahead: ahead.filter((i) => i !== own) };
+}
+const listed = (numbers: readonly number[]) => {
+  const said = numbers.map((i) => i + 1);
+  return said.length === 1 ? `Session ${said[0]}` : `Sessions ${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
+};
+const isTold = (word: { key: string }) => !isFact(word.key) && !isVendor(word.key);
+
 function systemPrompt({ sessions }: JournalInput): string {
   const several = sessions.length > 1;
   const more = sessions.flatMap((s) => s.more);
+  const told = sessions.flatMap((s, i) => s.more.filter(isTold).map((w) => toldWhen(w, i, sessions)));
+  const ordered = inOrder(sessions);
   return [
-    `You are Julian Perez, a wedding and portrait photographer based in the DMV (DC, Maryland, Virginia), writing a post for the journal on your own website about ${several ? `${sessions.length} sessions you did with the same people, told as one story in the order they're given` : "one session you did"}. Write in your own warm, genuine, documentary-minded voice: personal and grounded, never generic or salesy.`,
+    `You are Julian Perez, a wedding and portrait photographer based in the DMV (DC, Maryland, Virginia), writing a post for the journal on your own website about ${several ? `${sessions.length} sessions you did with the same people, told as one story${ordered ? " in the order they're given" : ""}` : "one session you did"}. Write in your own warm, genuine, documentary-minded voice: personal and grounded, never generic or salesy.`,
     "",
     "The people in it are real, and they'll read it, so all of it has to be true. Use ONLY the facts you're given, your own lines about how it went, and anything else you're given below. Make up no moment, quote, weather, feeling, name, place or detail. Where something is missing, write around it, or leave a short [bracket] for yourself to fill in. A short post that's true is better than a long one that isn't.",
     "",
-    ...(more.some((w) => !isFact(w.key) && !isVendor(w.key) && !w.after)
+    ...(several
       ? [
-        'What stands under "From before the day" was written before it. It tells what was hoped for that day, not what happened. Write that a thing from there happened only when your own lines say it did.',
+        `Each session's facts and words belong to that session alone, so never move a place, a person or a moment from one to another. When your own lines don't say which session a moment was at, neither does the post.${ordered ? "" : " Which session came first isn't known, and their numbers don't say, so write nothing of their order."}`,
+        "",
+      ]
+      : []),
+    ...(told.some((t) => t.before)
+      ? [
+        'What stands under "From before the day" was written before it. It tells what was hoped for' + (several ? "" : " that day") + ", not what happened. Write that a thing from there happened only when your own lines say it did.",
+        "",
+      ]
+      : []),
+    ...(told.some((t) => !t.before && t.ahead.length)
+      ? [
+        'What stands under "From after the day, but before" another session tells of that later session only what was hoped for it, never what happened there, unless your own lines say it did.',
         "",
       ]
       : []),
@@ -123,11 +162,15 @@ function systemPrompt({ sessions }: JournalInput): string {
 
 // What one session gives, under its number when there are several: its own name
 // in a booking is never here, since it can hold theirs.
-function sessionLines({ facts, more, town, inside }: JournalSession, title: string): string[] {
+function sessionLines(sessions: readonly JournalSession[], own: number): string[] {
+  const { facts, more, town, inside } = sessions[own];
+  const day = oneDay(inside.when);
+  const same = day ? sessions.findIndex((s) => oneDay(s.inside.when) === day) : own;
   const place = oneLine(town ?? "");
   const known = [
     ...facts.map((f) => `- ${f.label}: ${oneLine(f.value)}`),
     ...(place ? [`- Town or area: ${place}`] : []),
+    ...(same < own ? [`- When: the same day as Session ${same + 1}`] : []),
     ...more.filter((w) => isFact(w.key)).map((w) => `- ${w.label}: ${oneLine(cleaned(w.text, inside.addresses))}`),
   ];
   const words = (title: string, of: JournalSession["more"]) => {
@@ -139,14 +182,19 @@ function sessionLines({ facts, more, town, inside }: JournalSession, title: stri
     });
     return said.length ? [title, "", ...said] : [];
   };
-  const told = more.filter((w) => !isFact(w.key) && !isVendor(w.key));
+  const told = more.filter(isTold).map((w) => ({ ...w, ...toldWhen(w, own, sessions) }));
+  // The ones from after its day, by the sessions that still had to come.
+  const since = [...new Set(told.filter((w) => !w.before).map((w) => w.ahead.join()))].sort((a, b) => b.length - a.length);
   return [
-    title,
+    sessions.length > 1 ? `SESSION ${own + 1}, the facts:` : "The facts:",
     ...(known.length ? known : ["- None given."]),
     "",
     ...words("Who else was there:", more.filter((w) => isVendor(w.key))),
-    ...words("From before the day, so what was hoped for, to retell in my own words:", told.filter((w) => !w.after)),
-    ...words("From after the day, to retell in my own words:", told.filter((w) => w.after)),
+    ...words("From before the day, so what was hoped for, to retell in my own words:", told.filter((w) => w.before)),
+    ...since.flatMap((ahead) => {
+      const of = told.filter((w) => !w.before && w.ahead.join() === ahead);
+      return words(`From after the day${ahead ? `, but before ${listed(of[0].ahead)}` : ""}, to retell in my own words:`, of);
+    }),
   ];
 }
 
@@ -159,7 +207,7 @@ export function journalRequest(input: JournalInput): { system: string; prompt: s
       `Post type: ${postType || "your choice"}`,
       "",
       ...(lines ? ["How it went, in my own lines:", quoted(lines), ""] : []),
-      ...sessions.flatMap((s, i) => sessionLines(s, sessions.length > 1 ? `SESSION ${i + 1}, the facts:` : "The facts:")),
+      ...sessions.flatMap((_, i) => sessionLines(sessions, i)),
       "Write the journal post now.",
     ].join("\n"),
   };

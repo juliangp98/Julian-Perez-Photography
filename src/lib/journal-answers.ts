@@ -23,6 +23,7 @@
 // Server-side, beside the forms.
 
 import { SERVICE_FAMILY, knownService, type FamilyId } from "./discovery-guides";
+import { namesIn } from "./post-check";
 import type { QuestionnaireSlug } from "./questionnaire-rules";
 import type { ServiceSlug } from "./types";
 
@@ -211,7 +212,7 @@ const EVERY_CALL: CallLists = { careful: "close.their-questions" };
 // for one client, or by an earlier guide), and for the tests that hold every
 // list to them.
 const CHILD =
-  "(?:kids?|child(?:ren)?|sons?|daughters?|little ones?|bab(?:y|ies)|newborn|siblings?|grandkids?|grandchild(?:ren)?|nieces?|nephews?|twins?|triplets|toddlers?|teens?|teenagers?|honoree|graduates?|guest of honor|birthday (?:boy|girl)|quincea\u00f1era)";
+  "(?:kids?|kiddos?|kiddies|child(?:ren)?|sons?|daughters?|(?:little|tiny) (?:ones?|guys?|m[ae]n|girls?|boys?|lad(?:y|ies)|dudes?|budd(?:y|ies)|fellas?|humans?|nuggets?|peanuts?|beans?)|munchkins?|tots?|(?:first|middle|last)[- ]?born|(?:big|little|older|younger|baby) (?:brother|sister)s?|(?:the|your) (?:boys?|girls?|juniors?|youngest|oldest|eldest|bump|new arrival)|tweens?|preschoolers?|bab(?:y|ies)|newborn|siblings?|grandkids?|grandchild(?:ren)?|nieces?|nephews?|twins?|triplets|toddlers?|teens?|teenagers?|honoree|graduates?|guest of honor|birthday (?:boy|girl)|quincea\u00f1era)";
 export const NEVER_ASKED = new RegExp(
   [
     // How to reach someone.
@@ -236,7 +237,24 @@ export const NEVER_ASKED = new RegExp(
 export const SENSITIVE =
   /family dynamics|\bhealth|accessib|mobility|sensory|sensitive|custod|divorc|medical|anxiety|pregnan|weeks along|how far along|nervous|pronoun|rather not/i;
 // One that brings the kids in.
-export const BRINGS_KIDS = new RegExp(`\\b${CHILD}\\b|who (?:would|will|'ll|else|all)[^?]*\\b(?:be|is|join|in)\\b|\\b(?:nap|feeding)s?\\b`, "iu");
+export const BRINGS_KIDS = new RegExp(
+  `\\b${CHILD}\\b|who (?:would|will|'ll|else|all)[^?]*\\b(?:be|is|join|in)\\b|\\b(?:nap|feeding)s?\\b|\\bturn(?:s|ing|ed)? (?:\\d|1[0-7]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven)teen)\\b`,
+  "iu",
+);
+const LITTLE_NAME = /\b[Ll]ittle \p{Lu}|\b(?:Jr\b|Junior\b)/u;
+// A "he" or a "she" may be a child, unless the question names who it is.
+const THEY = /\b(?:he|she|him|her|his|hers)\b/i;
+const PARTNER = /\b(?:partner|fianc[e\u00e9]e?|husband|wife|spouse|other half|bride|groom)\b/i;
+
+// Whether a question written for one client is about anyone but the couple, as
+// far as its words tell: a child however it's put, or a name that isn't one of
+// theirs (`couple`, a word each).
+function bringsSomeone(ask: string, couple: readonly string[]): boolean {
+  const theirs = new Set(couple.map((name) => name.toLowerCase()));
+  const named = namesIn(ask).map((name) => name.toLowerCase());
+  if (BRINGS_KIDS.test(ask) || LITTLE_NAME.test(ask) || named.some((name) => !theirs.has(name))) return true;
+  return THEY.test(ask) && !PARTNER.test(ask) && !named.length;
+}
 
 // The lists a guide's own questions are in: its service's, its family's, and the
 // ones every call asks.
@@ -252,13 +270,14 @@ export const guidePlace = (key: string, serviceType: string | undefined): CallPl
 
 // Where a call's answer goes: by the guide, for a question it asks today
 // (`known`), and for any other by the strictest its key has in any guide and its
-// own words allow. One whose question nobody kept can't be told, so it sits with
+// own words allow. The AI writes those from what a client wrote, so one can name
+// a child outright. One whose question nobody kept can't be told, so it sits with
 // the careful ones.
-export function callPlace(key: string, ask: string | undefined, serviceType: string | undefined, known: boolean): CallPlace {
+export function callPlace(key: string, ask: string | undefined, serviceType: string | undefined, known: boolean, couple: readonly string[] = []): CallPlace {
   if (known) return guidePlace(key, serviceType) ?? "never";
   if (!ask) return "careful";
   if (NEVER_ASKED.test(ask)) return "never";
-  const words = BRINGS_KIDS.test(ask) ? "brings" : SENSITIVE.test(ask) ? "careful" : "offer";
+  const words = bringsSomeone(ask, couple) ? "brings" : SENSITIVE.test(ask) ? "careful" : "offer";
   const anywhere = [...Object.values(JOURNAL_CALLS), ...Object.values(SERVICE_CALLS), EVERY_CALL].map((lists) => placeIn(lists, key));
   return STRICTEST.find((place) => place === words || anywhere.includes(place)) as CallPlace;
 }

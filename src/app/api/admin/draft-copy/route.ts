@@ -243,13 +243,17 @@ async function draftFromProject(data: FromProject): Promise<Response | Record<st
     ...more.filter((w) => w.key.startsWith("vendor:")).map((w) => w.text),
     ...sessions.flatMap((s) => s.town ?? []),
   ];
+  // A call's question may name someone as its answer may.
+  const said = more.filter((w) => !w.key.startsWith("vendor:")).flatMap((w) => (w.key.startsWith("call:") ? [w.label, w.text] : [w.text]));
+  const told = sessions.filter((s) => s.more.some((w) => w.key === "day:date")).map((s) => s.inside.day);
   const named = new Set(facts.filter((f) => f.key.startsWith("name:")).map((f) => f.value));
   const flags = checkPost(post, {
     names: insides.flatMap((s) => [...s.names, ...s.others]).filter((name) => !named.has(name)),
-    words: more.filter((w) => !w.key.startsWith("vendor:")).map((w) => w.text),
+    words: said,
     using,
     addresses: insides.flatMap((s) => s.addresses),
-    days: sessions.filter((s) => !s.more.some((w) => w.key === "day:date")).map((s) => s.inside.day),
+    // Never the day of one he ticked, which another session may share.
+    days: sessions.map((s) => s.inside.day).filter((day) => !told.includes(day)),
     kids: (["out", "shown", "none"] as const).find((rule) => insides.some((s) => s.kids === rule)) ?? "out",
     theirs: more.filter((w) => /^(?:answer|inquiry|message)/.test(w.key)).map((w) => w.text),
   });

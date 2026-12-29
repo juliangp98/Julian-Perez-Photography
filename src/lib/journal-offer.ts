@@ -34,7 +34,7 @@ import { lastOpenStatus, statusRank } from "./client-status";
 import { owes } from "./deliveries";
 import { answerKey, discoveryGuide, guideQuestions, knownService } from "./discovery-guides";
 import { stripQuoted } from "./email/inbound";
-import { eventDay, eventMonthYear, formatClock, formatDateTime, formatEventDate, guestCountLabel, seasonOf, studioDayOf, studioToday } from "./field-format";
+import { daySpan, eventDay, eventMonthYear, formatClock, formatDateTime, formatEventDate, guestCountLabel, seasonOf, studioDayOf, studioToday, type DaySpan } from "./field-format";
 import { answerPlace, callPlace, type AnswerPlace } from "./journal-answers";
 import {
   POST_LINES,
@@ -48,7 +48,7 @@ import {
 } from "./journal-words";
 import { conversation, peopleAt, type PeopleFor } from "./message-visibility";
 import type { ClientMessage } from "./messages";
-import { mayNameMoney, namesMoney } from "./money";
+import { mayAnswerMoney, namesMoney } from "./money";
 import { namesIn } from "./post-check";
 import { namesAddress, placeLabel } from "./place-name";
 import { snapshotAnswers } from "./project-files";
@@ -115,8 +115,10 @@ export type KidsRule = "out" | "shown" | "none";
 export type PostInside = {
   made: Made;
   kids: KidsRule;
-  // The day, for a draft that wasn't told it.
+  // The day, for a draft that wasn't told it, and the days it can be, where only
+  // its month is known.
   day: string;
+  when?: DaySpan;
   // The couple's names, a word each, and anyone else's an answer gave, a child's
   // among them.
   names: string[];
@@ -125,9 +127,10 @@ export type PostInside = {
 };
 
 // One session's offer: what the page may show of it, whether it's ready, its
-// limits, and what stays here.
+// limits (`of` says which other session one came from), and what stays here.
+type Limit = LimitLine & { of?: string };
 export type SessionOffer = {
-  start: PostSession & Partial<PostStop> & { ready: boolean; limits: LimitLine[] };
+  start: PostSession & Partial<PostStop> & { ready: boolean; limits: Limit[] };
   inside: PostInside;
 };
 export type PostOffer = { start: PostStart; insides: PostInside[] };
@@ -208,7 +211,7 @@ function stopped({ record, booking, sharing }: PostSource, today: string): PostS
 
 // What they, and he, said a post must keep to: his own note, a no or a limit of
 // theirs he has checked, and the same from another session.
-function limitsOf({ record, sharing }: PostSource): LimitLine[] {
+function limitsOf({ record, sharing }: PostSource): Limit[] {
   const { saved, said, others } = sharing;
   const theirs = sharingSaid(record.questionnaireSnapshot)?.kind;
   const answer = saved.answer === "limits" ? SHARING_ANSWERS.find((a) => a.value === "limits")?.label : undefined;
@@ -218,7 +221,7 @@ function limitsOf({ record, sharing }: PostSource): LimitLine[] {
     ...(noted ? [{ label: "You noted", text: noted }] : []),
     ...(kids ? [{ label: "Kids in the photos", text: kids }] : []),
     ...(theirs && theirs !== "yes" ? said : []),
-    ...others.flatMap((o) => o.lines.map((l) => ({ label: `${l.label} (${o.name})`, text: l.text }))),
+    ...others.flatMap((o) => o.lines.map((l) => ({ label: `${l.label} (${o.name})`, text: l.text, of: o.id }))),
   ];
 }
 
@@ -276,7 +279,7 @@ const ownWords = (text: string | undefined) =>
 function moreOf(source: PostSource, day: string, pkg: string | undefined, names: readonly string[]): PostGroup[] {
   const { record, messages, people, sharing } = source;
   const groups = { day: [] as PostWords[], notes: [] as PostWords[], answers: [] as PostWords[], wrote: [] as PostWords[], careful: [] as PostWords[] };
-  const add = (group: keyof typeof groups, key: string, label: string, text: string | undefined, also: Pick<PostWords, "ask" | "after"> = {}) => {
+  const add = (group: keyof typeof groups, key: string, label: string, text: string | undefined, also: Pick<PostWords, "ask" | "sent"> = {}) => {
     const words = text?.trim();
     if (!words) return;
     groups[group].push({ key, print: print([record.id, key, label, words]), label, text: words, says: group !== "day", ...also });
@@ -298,12 +301,12 @@ function moreOf(source: PostSource, day: string, pkg: string | undefined, names:
   add("day", "day:guests", "Guests", record.guestCount ? guestCountLabel(record.guestCount) : undefined);
 
   // His call: each answer by its question's place, never one about money, and
-  // for a question only this client was asked, never one that names any.
+  // for a question only this client was asked, never one that may name any.
   const call = record.calls?.discovery;
   const asks = new Set(guideQuestions(discoveryGuide(record.serviceType)).map((q) => answerKey(q.section, q.question)));
   for (const { key, ask, answer, oneClients } of callAnswers(call, record.serviceType)) {
-    if (oneClients && mayNameMoney(`${ask}\n${answer}`)) continue;
-    const place = callPlace(key, ask === EARLIER_QUESTION ? undefined : ask, record.serviceType, asks.has(key) && !oneClients);
+    if (oneClients && mayAnswerMoney(ask, answer)) continue;
+    const place = callPlace(key, ask === EARLIER_QUESTION ? undefined : ask, record.serviceType, asks.has(key) && !oneClients, names);
     const group = place === "offer" ? "notes" : goesTo[place];
     if (group) add(group, `call:${key}`, ask, answer);
   }
@@ -341,8 +344,7 @@ function moreOf(source: PostSource, day: string, pkg: string | undefined, names:
   for (const m of theirs.reverse()) {
     const partner = personFor(m.fromAddr, peopleAt(people, m)) === "partner";
     const who = partner ? (nameOf(record.partnerName) ?? "the partner") : (nameOf(record.clientName) ?? "the client");
-    const after = !!day && studioDayOf(m.sentAt) > day;
-    add("wrote", `message:${m.id}`, `From ${who}, ${formatDateTime(m.sentAt)}`, ownWords(m.bodyText), after ? { after } : {});
+    add("wrote", `message:${m.id}`, `From ${who}, ${formatDateTime(m.sentAt)}`, ownWords(m.bodyText), { sent: studioDayOf(m.sentAt) });
   }
 
   return [
@@ -383,6 +385,7 @@ function insideOf({ record, booking, sharing }: PostSource, made: Made, day: str
     made,
     kids: kidsRule(record.serviceType ?? "", sharing.saved.kids),
     day,
+    when: daySpan(record.eventDate),
     names: couple,
     // The couple's own are above, with their facts.
     others: [...new Set(value((id) => NAMES_SOMEONE.has(id)).flatMap(namesIn))].filter((name) => !couple.includes(name)),
@@ -422,17 +425,25 @@ export function journalOffer(source: PostSource, today: string = studioToday()):
 }
 
 // The offers of the sessions a post is about, as one: the project's own, or
-// every session's of its booking, in order. `count` is how many the booking has.
-// One that isn't ready stops them all, and then none of them shows anything but
-// what he has to check. A first name is offered only where it may be used on
-// every one of them.
-export function postOffer(offers: readonly SessionOffer[], opened: Pick<PostSession, "id" | "name" | "href">, count: number): PostOffer {
-  const all = offers.length > 1;
+// every session's of its booking, the earliest first, by its month where only
+// that is known. `count` is how many the booking has. One that isn't ready stops
+// them all, and then none of them shows anything but what he has to check. A
+// first name is offered only where it may be used on every one of them, and a
+// limit shows once, under the session it was given on.
+export function postOffer(given: readonly SessionOffer[], opened: Pick<PostSession, "id" | "name" | "href">, count: number): PostOffer {
+  const all = given.length > 1;
+  const from = (o: SessionOffer) => o.inside.when?.from ?? "9999";
+  const offers = [...given].sort((a, b) => (from(a) < from(b) ? -1 : from(a) > from(b) ? 1 : 0));
   const starts = offers.map((o) => o.start);
   const ready = starts.every((s) => s.ready);
   const named = (fact: PostFact) =>
     !fact.key.startsWith("name:") || starts.every((s) => s.facts.some((f) => f.key.startsWith("name:") && f.value === fact.value));
-  const limits = starts.filter((s) => ready || !s.ready).flatMap((s) => s.limits.map((l) => ({ ...l, label: all ? `${s.name}: ${l.label}` : l.label })));
+  const listed = starts.filter((s) => ready || !s.ready);
+  const limits = listed.flatMap((s) =>
+    s.limits
+      .filter(({ of }) => !of || !listed.some((other) => other.id === of))
+      .map(({ label, text, of }) => ({ label: all && !of ? `${s.name}: ${label}` : label, text })),
+  );
   return {
     start: {
       id: opened.id,

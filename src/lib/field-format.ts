@@ -417,6 +417,18 @@ export function eventMonthYear(d?: string | null): { month: number | null; year:
   return { month: m ? monthNumber(m[1]) || null : null, year: +years[0] };
 }
 
+// The days a date can be, first and last: one, its month's, or its year's.
+// Undefined for one that names none.
+export type DaySpan = { from: string; to: string };
+export function daySpan(d?: string | null): DaySpan | undefined {
+  const day = eventDay(d);
+  if (day) return { from: day, to: day };
+  const named = eventMonthYear(d);
+  if (!named) return undefined;
+  const month = named.month ? String(named.month).padStart(2, "0") : undefined;
+  return { from: `${named.year}-${month ?? "01"}-01`, to: `${named.year}-${month ?? "12"}-31` };
+}
+
 // The season and year a calendar day falls in ("Fall 2026"), or "" for a value
 // that isn't one. December counts with its own year.
 export function seasonOf(day: string): string {

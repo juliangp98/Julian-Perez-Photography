@@ -109,16 +109,21 @@ export function streetAddresses(text: string, known: readonly string[] = []): st
 export const namesAddress = (text: string, known: readonly string[] = []): boolean =>
   streetAddresses(text, known).length > 0;
 
+const STREETS = new RegExp(`\\b(?:${STREET_KIND}|${STREET_KIND_NAMED})\\b`, "i");
+
 // A place's own name where its address must never stand in for it (a journal
 // post): the label he gave it, when that names a place. None for the inquiry's
 // label, a part of the day, "TBD" and the like, or a label that is an address or
-// the start of one: it begins with a house number, or as the stored one does.
+// the start of one: it begins with a house number, or as the stored one does. A
+// venue's name often starts its own address ("The Stone Barn, 9 Farm Ln"), so one
+// is fine there with a comma after it, no number in it and no word for a street.
 export const placeLabel = (place: Place | undefined): string | undefined => {
   const label = named(labelOf(place))?.replace(/\s+/g, " ");
   const address = (place?.address ?? "").trim().replace(/\s+/g, " ");
   if (!label || PART_OF_DAY.test(label) || namesAddress(label, [address])) return undefined;
-  if (/^\d{1,6}[a-z]?\s+\p{L}/iu.test(label) || address.toLowerCase().startsWith(label.toLowerCase())) return undefined;
-  return label;
+  if (/^\d{1,6}[a-z]?\s+\p{L}/iu.test(label)) return undefined;
+  if (!address.toLowerCase().startsWith(label.toLowerCase())) return label;
+  return /^\s?,/.test(address.slice(label.length)) && !/\d/.test(label) && !STREETS.test(label) ? label : undefined;
 };
 
 // A project's place where it's named alone, in a line, a call guide, a contract

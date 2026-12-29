@@ -26,9 +26,9 @@ export type PostFact = Tick & { label: string; value: string; on: boolean };
 // One private thing he may include, in its exact words: never ticked for him.
 // `says` is true for one that tells how the day went (his notes, their answers,
 // what they wrote), which can stand in for his own few lines. `ask` is a line to
-// read first. `after` is true for a message of theirs from after the day: the
-// rest were written before it, and tell what was hoped for.
-export type PostWords = Tick & { label: string; text: string; says: boolean; ask?: string; after?: boolean };
+// read first. `sent` is the day a message of theirs came: the rest were written
+// before the session, and tell what was hoped for.
+export type PostWords = Tick & { label: string; text: string; says: boolean; ask?: string; sent?: string };
 export type PostGroup = { title: string; items: PostWords[] };
 
 export type LimitLine = { label: string; text: string };
@@ -94,6 +94,9 @@ export const POST_LINES = {
   waiting: (name: string) => `Read the answers waiting on ${name || "this project"} first.`,
   nameThePlace: "Name the place on the project to use it.",
   promised: "Your form told them nothing here gets shared. Check with them first.",
+  how: "A few lines in your own words. The light, a moment you loved, how they were together. Leave out the kids' names and ages.",
+  howEach:
+    "A few lines in your own words. The light, a moment you loved, how they were together. Say which session each was at. Leave out the kids' names and ages.",
 } as const;
 
 export const POST_REFUSAL = {

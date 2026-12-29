@@ -162,6 +162,17 @@ test.describe("which answers a post may be offered", () => {
     expect(place("Any family dynamics?")).toBe("careful");
     expect(place(undefined)).toBe("careful");
     expect(place("What would make it feel like you?")).toBe("offer");
+    // One that asks after a child in any words, or names anyone but the two of them.
+    const theirs = (ask: string, service = "weddings") => callPlace("tailored.abc", ask, service, false, ["Avery", "Lane", "Sam", "Reed"]);
+    for (const ask of ["How does Leo do with strangers?", "What does Mia love to do right now?", "Leo is shy. What helps?", "Who's turning one?", "When is she turning 5?", "How's the little guy with a camera?", "What makes the little one laugh?",
+      "How is little Sam with strangers?", "What do the boys like?", "Is your youngest shy?", "How are your kiddos with a camera?", "What makes him laugh?", "How does Aunt Ines feel about photos?"]) {
+      for (const service of ["weddings", "family-portraits"]) expect(theirs(ask, service), ask).toBe("brings");
+    }
+    for (const ask of ["What is the little guy called?", "What grade is your oldest in?", "What are the boys' names?"]) expect(theirs(ask), ask).toBe("never");
+    // The couple by name, or as partners, is about them.
+    for (const ask of ["What does Avery love about Sam?", "Avery, what are you wearing?", "What will your partner say when he sees it?", "Describe your perfect evening.", "How did Sam propose? Was she surprised?", "What are you most looking forward to in June?"]) {
+      expect(theirs(ask), ask).toBe("offer");
+    }
     // A key is as strict as in any guide, whatever it was asked under.
     expect(callPlace("people.kids-ages", "Tell me about them", "weddings", false)).toBe("never");
   });
@@ -181,6 +192,35 @@ test.describe("which answers a post may be offered", () => {
     expect(shown.find((g) => g.title === "Your notes")!.items.map((w) => w.text)).toEqual(["Candid"]);
     expect(JSON.stringify(offerOf(seed("hide")).start)).not.toMatch(/Emma|Noah/);
     expect(JSON.stringify(offerOf(seed("show")).start)).not.toContain("Emma and Noah");
+  });
+
+  test("a question that names a child is kept back until the kids may be shown, and never goes along with the name", async () => {
+    test.slow();
+    const ask = "How does Leo do with strangers?";
+    const money = "What are you hoping to spend?";
+    const answers = { [tailoredKey(ask)]: "Slow to warm up, then he won't stop talking.", [tailoredKey(money)]: "About 4000, maybe 4500 with the album" };
+    const asked = { [tailoredKey(ask)]: ask, [tailoredKey(money)]: money };
+    const seed = (serviceType: string, kids: "show" | "hide" | "none" | "") => ({ record: plainProject({ serviceType, calls: { discovery: { answers, asked } } }, { kids }) });
+    for (const service of ["family-portraits", "weddings"]) {
+      expect(JSON.stringify(offerOf(seed(service, "hide")).start), service).not.toMatch(/Leo|warm up/);
+      const { more } = offerOf(seed(service, "show")).start;
+      expect(more.map((g) => [g.title, g.items.map((w) => w.label)]), service).toEqual([["The day", expect.anything()], ["Think twice about these", [ask]]]);
+    }
+    expect(JSON.stringify(offerOf(seed("weddings", "")).start)).not.toMatch(/Leo|warm up/);
+    // Ticked, its words go under a heading that says only that it was a question,
+    // and the check looks for the name in it.
+    const body = "It took a little while, but Leo warmed up.";
+    const drafted = await runScript<AskedPost>("draft-from-project", { seed: seed("family-portraits", "show"), more: [`call:${tailoredKey(ask)}`], answer: { title: "Out walking", excerpt: "", body, tags: [] } });
+    expect(drafted.sent[0]).toContain("From my notes on our call, about a question I asked:");
+    expect(drafted.sent[0]).toContain("Slow to warm up");
+    expect(drafted.sent[0]).not.toContain("Leo");
+    expect(drafted.json.flags).toEqual([{ says: "it uses a name", found: ["Leo"] }]);
+  });
+
+  test("no question a guide asks reads as a name, so each goes along as it's asked", () => {
+    for (const service of [undefined, ...Object.keys(SERVICE_FAMILY)]) {
+      for (const { question } of guideQuestions(discoveryGuide(service))) expect(namesIn(question.ask), question.ask).toEqual([]);
+    }
   });
 
   test("the page is given no answer that's never offered, whatever the service", () => {
@@ -358,9 +398,9 @@ test.describe("what the prompt says of it", () => {
     expect(before).not.toContain("The rain was our favorite part");
     // With nothing from before it, the rule has nothing to say.
     expect(promptOf(seed, [], ["message:after"])).not.toContain("hoped for");
-    // With no day to go by, a message may be from before.
-    const undated = { record: plainProject({ eventDate: "June 2026" }), messages };
-    expect(promptOf(undated, [], ["message:after"])).toContain(HOPED);
+    // With only its month to go by, or no date, a message may be from before.
+    for (const eventDate of ["June 2026", ""]) expect(promptOf({ record: plainProject({ eventDate }), messages }, [], ["message:after"]), eventDate).toContain(HOPED);
+    expect(promptOf({ record: plainProject({ eventDate: "May 2026" }), messages }, [], ["message:after"])).not.toContain("hoped for");
   });
 
   test("a vendor he ticked may be named as given, and only then", () => {
@@ -422,7 +462,7 @@ test.describe("a whole booking", () => {
 
   test("a surprise anywhere in the booking holds every session of it", () => {
     const secret = engagement({ projectName: "", package: "Surprise Proposal", eventDate: "2026-12-10", status: "scheduled" });
-    expect(both(secret, wedding()).start.stops.map((s) => s.line)).toEqual([POST_LINES.ahead, POST_LINES.aheadProposal]);
+    expect(both(secret, wedding()).start.stops.map((s) => s.line).sort()).toEqual([POST_LINES.ahead, POST_LINES.aheadProposal].sort());
   });
 
   test("a first name is offered only where it may be used on every session", () => {
@@ -443,6 +483,95 @@ test.describe("a whole booking", () => {
     expect(system + prompt).not.toMatch(/secret name|Cherry|Sparklers|Avery/);
     // About one session, no other is mentioned, one still to come least of all.
     expect(promptOf({ record: wedding() }, [], [])).toContain("Mention no session of theirs but this one, past or to come, even if what you're given does.");
+  });
+
+  // The whole booking's prompt with these ticked on every session.
+  const asked = (records: Seed[], more: string[] = [], messages: PostSeed["messages"] = []) => {
+    const { start, insides } = postOffer(records.map((record) => offerOf({ record, booking: { sessions: records }, messages })), { id: ID, name: "x", href: "/x" }, records.length);
+    const sessions = start.sessions.map((s, i) => ({ facts: s.facts.filter((f) => f.on), more: s.more.flatMap((g) => g.items).filter((w) => more.includes(w.key)), inside: insides[i] }));
+    return { ids: start.sessions.map((s) => s.id), ...journalRequest({ sessions, lines: "Good." }) };
+  };
+
+  test("what was said before a session's own day only tells what was hoped for it, whichever thread it's on", () => {
+    const said = (id: string, sentAt: string, projectId: string) => ({ id, projectId, direction: "in", kind: "reply", status: "received", fromAddr: "avery@example.com", bodyText: `Words of ${id}`, sentAt });
+    const messages = [
+      said("between", "2026-04-10T15:00:00Z", OTHER_ID),
+      said("since", "2026-06-20T15:00:00Z", OTHER_ID),
+      said("early", "2026-02-01T15:00:00Z", ID),
+    ] as PostSeed["messages"];
+    const keys = ["message:between", "message:since", "message:early"];
+    const { system, prompt } = asked([engagement(), wedding()], keys, messages);
+    const [first, second] = prompt.split("SESSION 2, the facts:");
+    const [before, between] = first.split("From after the day, but before Session 2, to retell in my own words:");
+    expect(before).not.toContain("Words of");
+    const [ahead, since] = between.split("From after the day, to retell in my own words:");
+    expect([ahead.match(/Words of \w+/g), since.match(/Words of \w+/g)]).toEqual([["Words of between"], ["Words of since"]]);
+    expect(second.split("From before the day, so what was hoped for")[1]).toContain("Words of early");
+    const RULE = "tells of that later session only what was hoped for it, never what happened there, unless your own lines say it did.";
+    expect(system).toContain(RULE);
+    expect(asked([engagement(), wedding()], ["message:between"], messages).system).toContain(RULE);
+    expect(asked([engagement(), wedding()], ["message:since"], messages).system).not.toContain("hoped for");
+    // A session whose day isn't known may still have been to come.
+    expect(asked([engagement(), wedding({ eventDate: "" })], ["message:since"], messages).system).toContain(RULE);
+  });
+
+  test("the sessions go in the order they happened, by the month where only that is known, and no order is told that can't be", () => {
+    const ORDER = "told as one story in the order they're given";
+    const UNKNOWN = "Which session came first isn't known, and their numbers don't say, so write nothing of their order.";
+    const known = asked([wedding(), engagement({ eventDate: "March 2026" })]);
+    expect(known.ids).toEqual([OTHER_ID, ID]);
+    expect(known.system).toContain(ORDER);
+    expect(known.system).not.toContain("came first");
+    for (const eventDate of ["June 2026", "2026", "", "sometime in spring"]) {
+      const { system } = asked([wedding(), engagement({ eventDate })]);
+      expect(system, eventDate).toContain(UNKNOWN);
+      expect(system, eventDate).not.toContain("in the order they're given");
+    }
+    expect(asked([wedding(), engagement({ eventDate: "2025" })])).toMatchObject({ ids: [OTHER_ID, ID], system: expect.stringContaining(ORDER) });
+  });
+
+  test("two sessions on one day are said to be, and what belongs to one stays there", () => {
+    const film = wedding({ id: OTHER_ID, serviceType: "wedding-films", package: "Cinematic" });
+    const sameDay = asked([wedding(), film]);
+    expect(sameDay.system).toContain("told as one story in the order they're given");
+    expect(sameDay.prompt.split("SESSION 2")[1]).toContain("- When: the same day as Session 1");
+    expect(sameDay.prompt).not.toMatch(/2026-06-06|June 6/);
+    const apart = asked([engagement(), wedding()]);
+    expect(apart.prompt).not.toContain("the same day");
+    const OWN = "Each session's facts and words belong to that session alone, so never move a place, a person or a moment from one to another. When your own lines don't say which session a moment was at, neither does the post.";
+    expect(apart.system).toContain(OWN);
+    expect(promptOf({ record: wedding() }, [], [])).not.toContain("belong to that session");
+  });
+
+  test("each limit shows once, under the session it was given on", () => {
+    const limited = (record: Seed, near: Seed[]) => ({ ...record, onlineSharing: sharingOn(record, near, { answer: "limits", client: true }) });
+    const partial = { questionnaireSnapshot: JSON.stringify({ sharingConsent: "Partial, with some limits", sharingLimits: "Not the ceremony" }) };
+    const first = engagement();
+    const last = wedding({ ...partial, projectName: "The wedding" });
+    const beside = wedding({ id: "00000000-0000-4000-8000-000000000003", projectName: "Another day", ...partial });
+    const records = [limited(first, [last, beside]), limited(last, [first, beside])];
+    const near = [[last, beside], [first, beside]];
+    const offers = records.map((record, i) => offerOf({ record, near: near[i], booking: { sessions: records } }));
+    const { limits } = postOffer(offers, { id: ID, name: "x", href: "/x" }, 2).start;
+    const labels = limits.map((l) => l.label);
+    expect(labels.filter((l) => l.startsWith("The wedding: "))).toHaveLength(3);
+    expect(labels.filter((l) => l.startsWith("Avery's secret name: "))).toEqual(["Avery's secret name: You noted"]);
+    // One from a session the post isn't about still shows, and once.
+    expect(labels.filter((l) => l.endsWith("(Another day)"))).toHaveLength(2);
+    expect(labels).toHaveLength(6);
+    expect(labels.some((l) => l.endsWith("(The wedding)"))).toBe(false);
+    // About one session alone, the other's shows with where it's from.
+    expect(postOffer([offers[0]], { id: ID, name: "x", href: "/x" }, 2).start.limits.map((l) => l.label).filter((l) => l.endsWith("(The wedding)"))).toHaveLength(2);
+  });
+
+  test("the day he ticked on one session isn't pointed out for another that day", async () => {
+    test.slow();
+    const film = wedding({ id: OTHER_ID, serviceType: "wedding-films", package: "Cinematic" });
+    const answer = { title: "In June", excerpt: "", body: "It was June 6, 2026, and it rained.", tags: [] };
+    const ask = (more: Partial<AskPost>) => runScript<AskedPost>("draft-from-project", { seed: { record: wedding() }, others: [{ record: film }], lines: "It rained.", answer, ...more });
+    const [ticked, not] = await Promise.all([ask({ firstMore: ["day:date"] }), ask({})]);
+    expect(ticked.json.flags).toEqual([]);
+    expect(not.json.flags).toEqual([{ says: "it gives the day", found: ["June 6"] }]);
   });
 
   test("the route: a word in every private place of both sessions, and only what's ticked goes, noted on each", async () => {
@@ -497,6 +626,14 @@ test.describe("a whole booking", () => {
     // One session alone never asks for the others'.
     expect(alone).toMatchObject({ start: { ready: true, booking: { count: 2, all: false } }, reports: [] });
     expect(JSON.stringify([fine, alone])).not.toContain("secret booking");
+  });
+
+  test("the list to start from tells two clients' sessions of one name apart, and so does the project once it's open", async () => {
+    const cake = (id: string, clientName: string, eventDate: string) => plainProject({ id, clientName, eventDate, projectName: "1-year cake smash", serviceType: "cultural-milestones" }, { kids: "show" });
+    const sessions = [cake(ID, "Dana Cole", "2026-05-05"), cake(OTHER_ID, "Avery Lane", "2026-04-04"), wedding({ id: "00000000-0000-4000-8000-000000000003", eventDate: "2026-03-03" })];
+    const { start, list } = await runScript<PostRead>("read-booking-post", { sessions, answers: {}, all: false } satisfies ReadPost);
+    expect(list.map((p) => p.name)).toEqual(["1-year cake smash \u00b7 Dana Cole", "1-year cake smash \u00b7 Avery Lane", expect.stringContaining("Avery")]);
+    expect(start?.name).toBe("1-year cake smash \u00b7 Dana Cole");
   });
 
   test("the list to start from holds the ones that are over", () => {
@@ -556,6 +693,13 @@ test.describe("the facts", () => {
       expect(place(label, address), label).toBeUndefined();
     }
     expect(place("9:30 Club")).toBe("9:30 Club");
+    // A venue's name often starts its own address: fine with a comma after it, and
+    // no number or word for a street in it.
+    expect(place("The Stone Barn", "The Stone Barn, 9 Farm Ln, Leesburg")).toBe("The Stone Barn");
+    expect(place("the stone barn", "The Stone Barn , 9 Farm Ln")).toBe("the stone barn");
+    for (const [label, address] of [["The Stone Barn", "The Stone Barn 9 Farm Ln"], ["Stone", "Stone Lane, Vienna"], ["Oak Lane", "Oak Lane, Vienna"], ["Court Square", "Court Square, Vienna"], ["The Wharton 4B", "The Wharton 4B, Arlington"], ["12 Oak", "12 Oak, Vienna"]]) {
+      expect(place(label, address), label).toBeUndefined();
+    }
     expect(place(undefined, "12 Oak Street")).toBeUndefined();
     for (const label of ["12 Oak Street", "4 Privet Drive", "Apt 4B", "Home, 12 oak st", "Arlington, VA 22201"]) expect(place(label), label).toBeUndefined();
 
@@ -725,7 +869,7 @@ test.describe("when there's no draft to be had", () => {
     const checked = { ...record, onlineSharing: sharingOn(record, [other]) };
     const { start } = offerOf({ record: checked, near: [other] });
     expect(start.ready).toBe(true);
-    expect(start.limits).toEqual([{ label: "How do you feel about me sharing your photos? (The film)", text: "No, please keep all our photos private" }]);
+    expect(start.limits).toMatchObject([{ label: "How do you feel about me sharing your photos? (The film)", text: "No, please keep all our photos private" }]);
   });
 
   test("his limits show over the facts, and no limit of theirs goes to the AI", () => {

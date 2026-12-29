@@ -6,12 +6,13 @@
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import * as Sentry from "@sentry/nextjs";
-import type { PostStart } from "../../../src/lib/journal-words";
+import type { PostProjectChoice, PostStart } from "../../../src/lib/journal-words";
 import type { Seed } from "./made-up-posts";
 
 // `near` is what bears on sharing each session, by its id.
 export type ReadPost = { sessions: Seed[]; answers: Record<string, unknown> | null; all: boolean; near?: Record<string, Seed[]> };
-export type PostRead = { start: PostStart | null; reports: string[] };
+// `list` is what the list to start from holds.
+export type PostRead = { start: PostStart | null; list: PostProjectChoice[]; reports: string[] };
 
 async function main() {
   const store = join(process.cwd(), "tests/e2e/support/stand-in-store.ts");
@@ -34,10 +35,10 @@ async function main() {
   });
   const { all, ...rest }: ReadPost = JSON.parse(process.argv[2]);
   Object.assign(globalThis, { madeUp: { ...rest, sessions: rest.sessions.map((s) => ({ ...s, bundleId: "00000000-0000-4000-8000-0000000000aa" })) } });
-  const { readPostOffer } = await import("../../../src/lib/journal-read");
+  const { listPostProjects, readPostOffer } = await import("../../../src/lib/journal-read");
   const offer = await readPostOffer(rest.sessions[0].id, "test", { all });
   await Sentry.flush(2000);
-  const out: PostRead = { start: offer?.start ?? null, reports };
+  const out: PostRead = { start: offer?.start ?? null, list: await listPostProjects("2026-12-01"), reports };
   process.stdout.write(`\n${JSON.stringify(out)}`, () => process.exit(0));
 }
 
