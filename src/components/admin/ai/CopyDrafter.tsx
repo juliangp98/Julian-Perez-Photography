@@ -15,8 +15,8 @@
 // gone. Another project starts afresh, asking first when something would be lost,
 // and this session or its whole booking keeps what's typed and ticked. A draft is
 // shown with the choice it was made from, and kept with his edits while it isn't
-// on the page (kept-drafts.ts), and drafting again over them asks first. A refusal reads the page again, since something on
-// it has changed.
+// on the page (kept-drafts.ts), and drafting again over them asks first. A
+// refusal reads the page again, since something on it has changed.
 
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
