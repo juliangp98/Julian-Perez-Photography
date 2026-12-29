@@ -22,7 +22,9 @@ const scan = async (page: Page) => {
   const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
   expect(result.violations).toEqual([]);
 };
-const sectionTitles = (page: Page) => page.locator("details > summary > span.font-serif").allTextContents();
+// The titles of the rows that open.
+const rowTitles = (page: Page) => page.locator("main details > summary .font-serif");
+const sectionTitles = (page: Page) => rowTitles(page).allTextContents();
 // The journal draft's Body, by its name, and its Copy.
 const bodyBox = (page: Page) => page.getByRole("textbox", { name: "Body", exact: true });
 const copyBody = (page: Page) => page.getByRole("button", { name: "Copy Body", exact: true });
@@ -176,8 +178,7 @@ test("emails: every template by stage, with what sending it does and its words a
 test("collections: each service's packages and booking terms, hidden services last", async ({ adminPage: page }) => {
   await page.goto("/admin/content?tab=collections");
   const ordered = [...services.filter((s) => !s.hidden), ...services.filter((s) => s.hidden)];
-  // Each summary starts with the service's title (a badge may follow it).
-  await expect(page.locator("details > summary > span:first-child")).toHaveText(ordered.map((s) => s.title));
+  await expect(rowTitles(page)).toHaveText(ordered.map((s) => s.title));
   const card = (title: string) => page.locator("details").filter({ has: page.getByText(title, { exact: true }) });
   await expect(card("Modeling")).toContainText("Hidden on the site");
 

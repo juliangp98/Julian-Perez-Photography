@@ -18,7 +18,8 @@ import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
 import SelectField from "@/components/ui/fields/SelectField";
 import RichTextField from "@/components/ui/fields/RichTextField";
-import { inputClass, labelClass, smallBoxText } from "@/components/ui/fields/Field";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import { textLink } from "@/components/ui/tab-look";
 import { parseRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
 import { useAiAction } from "./useAiAction";
 
@@ -32,8 +33,6 @@ type Mode = "tighten" | "rewrite" | "fresh";
 type Copy = { tagline: string; description: string; intro: string[] };
 type Post = { title: string; excerpt: string; body: string; tags: string[] };
 type Draft = { kind: "journal"; post: Post } | { kind: "page"; copy: Copy };
-
-const input = `${inputClass} ${smallBoxText}`;
 
 // The "What to draft" value for a new journal post; a page is "<kind>:<slug>".
 const JOURNAL = "journal";
@@ -53,7 +52,7 @@ const POST_TYPES = [
 ];
 
 const studioLink = (
-  <Link href="/studio" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-accent">
+  <Link href="/studio" target="_blank" rel="noreferrer" className={textLink}>
     Studio
   </Link>
 );
@@ -119,13 +118,13 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="grid sm:grid-cols-2 gap-3">
+    <div className="space-y-5">
+      <div className="grid gap-5 sm:grid-cols-2">
         <div>
           <label htmlFor="cd-subject" className={labelClass}>
             What to draft
           </label>
-          <Select id="cd-subject" value={selected} onChange={(e) => choose(e.target.value)} className={smallBoxText}>
+          <Select id="cd-subject" value={selected} onChange={(e) => choose(e.target.value)}>
             <option value="">Choose…</option>
             <optgroup label="Journal">
               <option value={JOURNAL}>A new journal post</option>
@@ -179,7 +178,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
             onChange={(e) => setTopic(e.target.value)}
             rows={4}
             placeholder="e.g. Why I shoot weddings documentary-style, and what that means for a couple's day. Or: 5 tips for a relaxed engagement session in the DMV."
-            className={input}
+            className={inputClass}
           />
         </div>
       ) : (
@@ -192,7 +191,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
             value={angle}
             onChange={(e) => setAngle(e.target.value)}
             placeholder="e.g. lean into the documentary style, or emphasize DMV venues"
-            className={input}
+            className={inputClass}
           />
         </div>
       )}
@@ -211,7 +210,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
       </div>
 
       {draft?.kind === "journal" && (
-        <div className="mt-2 space-y-4 rounded-lg border border-border bg-background p-5">
+        <div className="space-y-4 border-t border-border pt-5">
           <CopyField label="Title" value={draft.post.title} />
           {draft.post.excerpt && <CopyField label="Excerpt" value={draft.post.excerpt} />}
           {draft.post.tags.length > 0 && <CopyField label="Tags" value={draft.post.tags.join(", ")} />}
@@ -229,11 +228,11 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
         </div>
       )}
       {draft?.kind === "page" && (
-        <div className="mt-2 space-y-4 rounded-lg border border-border bg-background p-5">
+        <div className="space-y-4 border-t border-border pt-5">
           {draft.copy.tagline && <CopyField label="Tagline" value={draft.copy.tagline} />}
           {draft.copy.description && <CopyField label="Description" value={draft.copy.description} />}
           {draft.copy.intro.length > 0 && <CopyField label="Intro" value={draft.copy.intro.join("\n\n")} />}
-          <p className="text-xs text-muted">
+          <p className="text-[15px] text-muted">
             AI draft. Review it, then update the page in {studioLink}. Nothing changes on the site until you save it
             there.
           </p>

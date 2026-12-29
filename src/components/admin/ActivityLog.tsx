@@ -39,24 +39,24 @@ export default function ActivityLog({
 }) {
   const items = lines(history);
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <AddNote projectId={projectId} />
       {items.length ? (
-        <ol aria-label="Activity" className="divide-y divide-border">
+        <ol aria-label="Activity" className="divide-y divide-border border-t border-border">
           {items.map((l) => (
-            <li key={l.key} className="py-3 first:pt-0">
+            <li key={l.key} className="py-3 last:pb-0">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <span className="text-sm font-medium">{l.title}</span>
-                {l.when && <span className="text-xs text-muted">{l.when}</span>}
+                <span className="font-medium">{l.title}</span>
+                {l.when && <span className="text-sm text-muted">{l.when}</span>}
               </div>
               {l.note && (
-                <p className="mt-1 whitespace-pre-line text-sm text-muted">{l.note}</p>
+                <p className="mt-0.5 text-[15px] whitespace-pre-line text-muted wrap-anywhere">{l.note}</p>
               )}
             </li>
           ))}
         </ol>
       ) : (
-        <p className="text-sm text-muted">Nothing yet.</p>
+        <p className="text-muted">Nothing yet.</p>
       )}
     </div>
   );

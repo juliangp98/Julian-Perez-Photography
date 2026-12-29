@@ -201,7 +201,7 @@ export default function AdminPeople({
   }
 
   const partnerLine = <FormStatus state={atPartner ? state : "idle"} error={line} />;
-  const seenLine = surpriseSeen && <p className="text-sm text-danger">{SURPRISE_SEEN}</p>;
+  const seenLine = surpriseSeen && <p className="text-[15px] text-danger">{SURPRISE_SEEN}</p>;
 
   return (
     <div className="space-y-6">
@@ -222,7 +222,7 @@ export default function AdminPeople({
               placeholder="name@example.com"
               autoComplete="off"
             />
-            {partnerError === SURPRISE_REFUSAL && <p className="text-xs text-muted">{SURPRISE_OVER}</p>}
+            {partnerError === SURPRISE_REFUSAL && <p className="text-[15px] text-muted">{SURPRISE_OVER}</p>}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <Button
                 variant="main"
@@ -253,40 +253,40 @@ export default function AdminPeople({
         ) : (
           <div>
             <p className={labelClass}>Partner</p>
-            <div className="rounded-lg border border-border p-3">
-              {partnerName?.trim() && <div className="truncate text-sm">{partnerName}</div>}
-              <div className={`truncate text-sm ${partnerName?.trim() ? "text-muted" : ""}`}>{partnerEmail}</div>
-              {(partnerLeftOut || surpriseSeen) && (
-                <div className="mt-2 space-y-1 text-xs text-muted">
-                  {seenLine || <p>{PARTNER_LEFT_OUT}</p>}
-                  <p>{SURPRISE_OVER}</p>
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-                <Button
-                  variant="main"
-                  size="sm"
-                  onClick={sendInvite}
-                  loading={busy === "invite"}
-                  loadingLabel="Sending…"
-                >
-                  Send sign-in link
-                </Button>
-                <Button
-                  variant="text"
-                  onClick={() => {
-                    setEditing(true);
-                    setPartnerText("");
-                    setState("idle");
-                  }}
-                >
-                  Change
-                </Button>
-                <Button variant="text" onClick={removePartner} loading={busy === "remove"} loadingLabel="Removing…">
-                  Remove
-                </Button>
-                {partnerLine}
+            <div className="wrap-anywhere">
+              {partnerName?.trim() && <p>{partnerName}</p>}
+              <p className={partnerName?.trim() ? "text-[15px] text-muted" : ""}>{partnerEmail}</p>
+            </div>
+            {(partnerLeftOut || surpriseSeen) && (
+              <div className="mt-2 space-y-1 text-[15px] text-muted">
+                {seenLine || <p>{PARTNER_LEFT_OUT}</p>}
+                <p>{SURPRISE_OVER}</p>
               </div>
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+              <Button
+                variant="main"
+                size="sm"
+                onClick={sendInvite}
+                loading={busy === "invite"}
+                loadingLabel="Sending…"
+              >
+                Send sign-in link
+              </Button>
+              <Button
+                variant="text"
+                onClick={() => {
+                  setEditing(true);
+                  setPartnerText("");
+                  setState("idle");
+                }}
+              >
+                Change
+              </Button>
+              <Button variant="text" onClick={removePartner} loading={busy === "remove"} loadingLabel="Removing…">
+                Remove
+              </Button>
+              {partnerLine}
             </div>
             {partnerHelp && <p className="mt-1.5 text-sm text-muted">{partnerHelp}</p>}
           </div>

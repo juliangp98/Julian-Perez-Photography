@@ -29,6 +29,7 @@ import { dayAgo, formatHumanDate, shiftDay, STUDIO_TIME_ZONE, studioDayOf, studi
 import { projectDisplayName } from "../../src/lib/project-name";
 import { fileHref } from "../../src/lib/uploads";
 import { uniqueFile } from "./support/blob";
+import { partOf } from "./support/hub";
 import { openInvoice } from "../../src/lib/project-links";
 import { expectFitsPhone } from "./support/page-width";
 import { signedWebhook } from "./support/webhook-sign";
@@ -3119,7 +3120,7 @@ test("details: the people card sits above second photographer access, its fields
   await patchProject(p.id, { event_date: "Fall 2027" });
   await page.goto(`${p.page}?tab=details`);
 
-  const card = page.getByRole("heading", { name: "Who gets the emails", level: 2 }).locator("xpath=..");
+  const card = partOf(page, "Who gets the emails");
   await expect(card).toContainText("Sam Lane");
   await expect(card).toContainText(partner);
   for (const name of ["Send sign-in link", "Change", "Remove"]) {
@@ -3162,7 +3163,7 @@ test("details: an add-on is picked from the service's list or written, needs a n
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "add-ons");
   await page.goto(`${p.page}?tab=details`);
-  const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
+  const card = partOf(page, "Add-ons");
   const list = card.getByLabel("Add-on", { exact: true });
   const name = card.getByLabel("Name", { exact: true });
   const price = card.getByLabel("Price (optional)", { exact: true });
@@ -3237,7 +3238,7 @@ test("details: the add-on list has the prices the project began under, and says 
 }) => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "earlier add-ons");
-  const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
+  const card = partOf(page, "Add-ons");
   const list = card.getByLabel("Add-on", { exact: true });
   const note = card.getByText("The list has this project's 2026 prices, from when it began.");
   const shooter = (price: string) => list.getByRole("option", { name: `Second shooter (Essentials only) · ${price}` });

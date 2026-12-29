@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 // The site's white content box. CalloutCard (a closing call to action) and
-// RailCard (a labeled rail module) are built on it. `tone` sets the border:
+// the hub's and the portal's parts are built on it. `tone` sets the border:
 // `next` is the gold edge along the top of the one step a page leads with. `size`
 // is the padding; `surface` the fill, white or the page's own color for a
 // box set inside another. Extra classes append via `className`.

@@ -8,7 +8,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { partTitle } from "@/components/area/AreaPage";
 import Button from "@/components/ui/Button";
+import Fold, { Folds } from "@/components/ui/Fold";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
 import SelectField from "@/components/ui/fields/SelectField";
@@ -80,10 +82,10 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
   const shown = groups.map((g) => ({ ...g, examples: g.examples.filter((e) => !gone.has(e.id)) }));
   return (
     <section aria-labelledby="voice-heading">
-      <h2 id="voice-heading" tabIndex={-1} className="font-serif text-2xl">
+      <h2 id="voice-heading" tabIndex={-1} className={partTitle}>
         What drafts learn from
       </h2>
-      <p className="mt-2 text-sm text-muted">
+      <p className="mt-1 text-[15px] text-muted">
         {on
           ? "Each draft reads up to three of your emails, closest in kind first, to sound like you. It sees them as they are here, with the names, dates and prices taken out."
           : "Drafts aren't using your emails. Turn this on and each one reads up to three of them, as they are here, to sound like you."}
@@ -94,28 +96,27 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
         </Button>
         {status(TOP)}
       </div>
-      <div className="mt-4 space-y-3">
-        {shown.every((g) => !g.examples.length) && (
-          <p className="text-sm text-muted">Nothing yet. Emails you write to clients show up here once they&rsquo;re sent.</p>
-        )}
-        {shown
-          .filter((g) => g.examples.length || g.kept)
-          .map((g) => (
-            <Panel key={g.key}>
-              <details>
-                <summary id={`voice-${g.key}`} className="cursor-pointer">
-                  <span className="font-medium">{g.label}</span>
-                  <span className="ml-2 text-sm text-muted">
-                    {g.examples.length === 1 ? "1 email" : `${g.examples.length} emails`}
-                  </span>
-                  {g.kept && <span className="mt-1 block text-xs text-muted">{g.kept}</span>}
-                </summary>
-                {status(g.key, "mt-3 block")}
-                <ul className="mt-4 space-y-4">
+      {shown.every((g) => !g.examples.length) && (
+        <p className="mt-4 text-muted">Nothing yet. Emails you write to clients show up here once they&rsquo;re sent.</p>
+      )}
+      <div className="mt-4">
+        <Folds>
+          {shown
+            .filter((g) => g.examples.length || g.kept)
+            .map((g) => (
+              <Fold
+                key={g.key}
+                id={`voice-${g.key}`}
+                title={g.label}
+                note={g.examples.length === 1 ? "1 email" : `${g.examples.length} emails`}
+                under={g.kept}
+              >
+                {status(g.key, "mb-3 block")}
+                <ul className="space-y-4">
                   {g.examples.map((e) => (
-                    <li key={e.id} className="border-t border-border pt-4">
-                      <p className="whitespace-pre-line text-sm">{e.text}</p>
-                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+                    <li key={e.id} className="border-t border-border pt-4 first:border-t-0 first:pt-0">
+                      <p className="max-w-[44em] whitespace-pre-line wrap-anywhere">{e.text}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-5 text-sm text-muted">
                         {e.from}
                         <Button
                           variant="text"
@@ -131,10 +132,10 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
                     </li>
                   ))}
                 </ul>
-              </details>
-            </Panel>
-          ))}
-        <AddEmail onAdded={() => router.refresh()} />
+              </Fold>
+            ))}
+          <AddEmail onAdded={() => router.refresh()} />
+        </Folds>
       </div>
     </section>
   );
@@ -171,57 +172,54 @@ function AddEmail({ onAdded }: { onAdded: () => void }) {
   }
 
   return (
-    <Panel>
-      <details>
-        <summary className="cursor-pointer font-medium">Add one of your emails</summary>
-        <form onSubmit={check} className="mt-4 space-y-4">
-          <div>
-            <label htmlFor="voice-text" className={labelClass}>
-              An email you sent a client
-            </label>
-            <textarea
-              id="voice-text"
-              rows={8}
-              required
-              maxLength={PASTED_MAX}
-              value={text}
-              readOnly={!!busy}
-              onChange={(e) => {
-                setText(e.target.value);
-                setPreview("");
-              }}
-              className={inputClass}
-            />
-          </div>
-          <SelectField
-            id="voice-kind"
-            label="What kind of email it is"
-            value={kind}
-            onChange={setKind}
-            options={VOICE_KINDS.map((k) => ({ value: k.key, label: k.label }))}
-            placeholder="Pick one"
+    <Fold title="Add one of your emails">
+      <form onSubmit={check} className="space-y-5">
+        <div>
+          <label htmlFor="voice-text" className={labelClass}>
+            An email you sent a client
+          </label>
+          <textarea
+            id="voice-text"
+            rows={8}
             required
+            maxLength={PASTED_MAX}
+            value={text}
+            readOnly={!!busy}
+            onChange={(e) => {
+              setText(e.target.value);
+              setPreview("");
+            }}
+            className={inputClass}
           />
-          {preview && (
-            <Panel surface="background">
-              <p className="text-xs text-muted">What a draft will see:</p>
-              <p className="mt-2 whitespace-pre-line text-sm">{preview}</p>
-            </Panel>
+        </div>
+        <SelectField
+          id="voice-kind"
+          label="What kind of email it is"
+          value={kind}
+          onChange={setKind}
+          options={VOICE_KINDS.map((k) => ({ value: k.key, label: k.label }))}
+          placeholder="Pick one"
+          required
+        />
+        {preview && (
+          <Panel>
+            <p className="text-sm text-muted">What a draft will see:</p>
+            <p className="mt-1.5 whitespace-pre-line wrap-anywhere">{preview}</p>
+          </Panel>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {preview ? (
+            <Button variant="main" size="sm" onClick={save} type="button" disabled={!kind} loading={busy === "save"} loadingLabel="Adding…">
+              Add it
+            </Button>
+          ) : (
+            <Button variant="main" size="sm" type="submit" disabled={!text.trim()} loading={busy === "check"} loadingLabel="Checking…">
+              Check it
+            </Button>
           )}
-          <div className="flex flex-wrap items-center gap-3">
-            {preview ? (
-              <Button variant="main" size="sm" onClick={save} type="button" disabled={!kind} loading={busy === "save"} loadingLabel="Adding…">
-                Add it
-              </Button>
-            ) : (
-              <Button variant="main" size="sm" type="submit" disabled={!text.trim()} loading={busy === "check"} loadingLabel="Checking…">
-                Check it
-              </Button>
-            )}
-            {report && <FormStatus state={report.state} ok={report.text} error={report.text} />}
-          </div>
-        </form>
-      </details>
-    </Panel>
+          {report && <FormStatus state={report.state} ok={report.text} error={report.text} />}
+        </div>
+      </form>
+    </Fold>
   );
 }

@@ -4,7 +4,8 @@ import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
 
 // The owner's thread filters on the project page's Messages tab: All, then
 // one link per `?show=` key (SHOW_KEYS), each with its count. The filters
-// overlap, so the counts can add up to more than the thread holds.
+// overlap, so the counts can add up to more than the thread holds. They're plain
+// words, with a line under the one that's open.
 
 // What a filter link keeps of the current address: the tab and the hand-off
 // (compose, doc, pay). So the page's composeKey stays, and Compose isn't remounted:
@@ -37,7 +38,7 @@ export default function ThreadFilters({
     ...SHOW_KEYS.map((key) => ({ key, label: SHOW_LABELS[key], count: counts[key] })),
   ];
   return (
-    <nav aria-label="Message filters" className="flex flex-wrap gap-2">
+    <nav aria-label="Message filters" className="flex flex-wrap gap-x-6">
       {links.map(({ key, label, count }) => {
         const current = key === show;
         return (
@@ -46,15 +47,10 @@ export default function ThreadFilters({
             href={showHref(page, keep, key)}
             scroll={false}
             aria-current={current ? "page" : undefined}
-            className={buttonClass("choice", "sm")}
+            className={buttonClass("filter")}
           >
             {label}
-            {count !== undefined && (
-              <>
-                {" "}
-                <span className={current ? undefined : "text-muted"}>({count})</span>
-              </>
-            )}
+            {count !== undefined && ` (${count})`}
           </Link>
         );
       })}

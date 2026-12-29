@@ -6,11 +6,11 @@
 // composer steered by it.
 
 import ComposeLink from "@/components/admin/ComposeLink";
-import Panel from "@/components/ui/Panel";
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
+import { textLink } from "@/components/ui/tab-look";
 import {
   TRIAGE_FIT_LABEL,
   TRIAGE_URGENCY_LABEL,
@@ -68,27 +68,27 @@ export default function InquiryTriage({
       )}
 
       {triage && result && (
-        <Panel className="space-y-4">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={FIT_TONE[triage.fit]}>{TRIAGE_FIT_LABEL[triage.fit]}</Badge>
             <Badge tone={URGENCY_TONE[triage.urgency]}>{TRIAGE_URGENCY_LABEL[triage.urgency]}</Badge>
-            <span className="text-xs text-muted">
+            <span className="text-sm text-muted">
               Assessed {formatHumanDate(result.at, { timeZone: STUDIO_TIME_ZONE, withTime: true })}
             </span>
           </div>
 
           {outOfDate && (
-            <p className="text-sm text-danger">
+            <p className="text-danger">
               The inquiry has changed since this assessment, so the reply
               isn&rsquo;t steered by it.
               {canRun && " Assess it again to bring it up to date."}
             </p>
           )}
 
-          <p className="text-sm leading-relaxed">{triage.summary}</p>
+          <p className="leading-relaxed">{triage.summary}</p>
 
           {(triage.fitReason || triage.urgencyReason) && (
-            <ul className="text-sm text-muted space-y-1">
+            <ul className="space-y-1 text-[15px] text-muted">
               {triage.fitReason && <li>Fit: {triage.fitReason}</li>}
               {triage.urgencyReason && <li>Timing: {triage.urgencyReason}</li>}
             </ul>
@@ -97,7 +97,7 @@ export default function InquiryTriage({
           {triage.keyDetails.length > 0 && (
             <div>
               <Label>Key details</Label>
-              <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
+              <ul className="mt-1 list-disc space-y-1 pl-5">
                 {triage.keyDetails.map((d, i) => (
                   <li key={i}>{d}</li>
                 ))}
@@ -108,12 +108,12 @@ export default function InquiryTriage({
           {draftLink && (
             <ComposeLink
               href={draftReplyHref("")}
-              className="inline-block text-sm underline underline-offset-4 hover:text-accent"
+              className={`inline-block ${textLink}`}
             >
               Draft a reply from this
             </ComposeLink>
           )}
-        </Panel>
+        </div>
       )}
     </div>
   );

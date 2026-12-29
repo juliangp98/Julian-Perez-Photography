@@ -1,8 +1,10 @@
 "use client";
 
-// The booking panel on a project's Details tab, on every project. Each action
-// posts to /api/admin/booking, says how it went in the line after it (the
-// route's own words when it refuses), then refreshes the page.
+// The booking panel on a project's Details tab, on every project: with a booking,
+// across the page under the form and the cards beside it, and on a one-off a
+// narrower card among them. Each action posts to /api/admin/booking, says how it
+// went in the line after it (the route's own words when it refuses), then
+// refreshes the page.
 //
 // On a one-off: "Not part of a booking." (or, for a project older code
 // grouped with others that have a different client or partner, which group
@@ -11,23 +13,27 @@
 // past Booked) and "Add a session", which makes the booking first.
 //
 // On a session of a booking: its name (the client sees it) and the owner's
-// notes on it (only he sees them); its sessions in order, each with its
+// notes on it (only he sees them) side by side. Under them, at the left, its
+// sessions in order, each with its
 // date, status and package, and "Take out", whose confirm says first when
 // that ends the booking and deletes its notes, what the booking keeps (and,
 // for a bundle, what's then the owner's to change), and
 // when its contract leaves with the session (the last session of a booking
 // that holds a contract, payments or terms stays, with a line naming them);
-// "Contract and payments" (BookingMoney); who's on it; "Add a session";
-// "Add projects", the client's other projects outside it (those it can't
-// take, shown and disabled with why); and "Join another booking" of the
-// same client and partner, which moves its sessions, contract and payments
-// here and ends it.
+// who's on it; "Add a session"; "Add projects", the client's other projects
+// outside it (those it can't take, shown and disabled with why); and "Join
+// another booking" of the same client and partner, which moves its sessions,
+// contract and payments here and ends it. At the right, "Contract and payments"
+// (BookingMoney), which comes right after the sessions in the page's own order,
+// and so on a phone.
 //
 // The lines after the name and the sessions belong to the panel, so a
 // booking made or ended here still says so once the refreshed page draws
-// the panel the other way; "Add a session" is kept the same way.
+// the panel the other way; "Add a session" is kept the same way, by staying
+// under the same keys. The panel stands somewhere else on the page then, so that
+// line is brought into view.
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AddSessionForm, { type AddService } from "@/components/admin/AddSessionForm";
@@ -37,6 +43,8 @@ import { post, type Report } from "@/components/admin/booking-post";
 import { useSavedFields } from "@/components/admin/use-saved-fields";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Panel from "@/components/ui/Panel";
+import { textLink } from "@/components/ui/tab-look";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
@@ -98,7 +106,7 @@ function inWords(parts: React.ReactNode[]): React.ReactNode {
   ));
 }
 
-const linkClass = "underline underline-offset-4 hover:text-accent";
+const heading = "font-serif text-xl leading-snug";
 
 // The owner's notes on the booking. Left alone, they follow the page (two
 // bookings joined put their notes together); edited, they keep what's typed.
@@ -205,6 +213,14 @@ export default function BookingPanel({
     setReports((all) => (booking ? { name: all.name } : { sessions: all.sessions }));
   }
 
+  const root = useRef<HTMLDivElement>(null);
+  const drawnWith = useRef(!!booking);
+  useEffect(() => {
+    if (drawnWith.current === !!booking) return;
+    drawnWith.current = !!booking;
+    root.current?.querySelector('[role="status"]')?.scrollIntoView({ block: "center" });
+  }, [booking]);
+
   const report = (section: Section, r: Report | undefined) => setReports((all) => ({ ...all, [section]: r }));
   const line = (section: Section, className = "") => {
     const r = reports[section];
@@ -306,267 +322,279 @@ export default function BookingPanel({
 
   if (!booking) {
     return (
-      <div className="space-y-8">
-        {[
-          <div key="intro" className="space-y-3 text-sm">
-            {grouped?.length ? (
-              <p>
-                Grouped with{" "}
-                {inWords(
-                  grouped.map((g) => (
-                    <Link key={g.id} href={`/admin/projects/${g.id}`} className={linkClass}>
-                      {g.name}
-                    </Link>
-                  )),
-                )}{" "}
-                before bookings, with a different client or partner, so it isn&rsquo;t a booking. Make them
-                match in Details, then add them to a booking.
-              </p>
-            ) : (
-              <p>Not part of a booking.</p>
-            )}
-            {line("sessions", "block")}
-          </div>,
-          <form key="name" onSubmit={create} aria-labelledby="booking-make-heading" className="space-y-4">
-            <h3 id="booking-make-heading" className="font-serif text-lg">
-              Turn into a booking
-            </h3>
-            <TextField
-              id="booking-make-name"
-              label="Booking name"
-              value={newName}
-              onChange={setNewName}
-              help="The client sees this name in their portal."
-              maxLength={BOOKING_LABEL_MAX}
-              required
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="submit"
-                variant="main"
-                size="sm"
-                disabled={!newName.trim()}
-                loading={busy === "create"}
-                loadingLabel="Saving…"
-              >
+      <Panel>
+        <div ref={root} className="space-y-7">
+          {[
+            <div key="intro" className="space-y-3">
+              {grouped?.length ? (
+                <p>
+                  Grouped with{" "}
+                  {inWords(
+                    grouped.map((g) => (
+                      <Link key={g.id} href={`/admin/projects/${g.id}`} className={textLink}>
+                        {g.name}
+                      </Link>
+                    )),
+                  )}{" "}
+                  before bookings, with a different client or partner, so it isn&rsquo;t a booking. Make them
+                  match in Details, then add them to a booking.
+                </p>
+              ) : (
+                <p>Not part of a booking.</p>
+              )}
+              {line("sessions", "block")}
+            </div>,
+            <form key="name" onSubmit={create} aria-labelledby="booking-make-heading" className="space-y-4">
+              <h3 id="booking-make-heading" className={heading}>
                 Turn into a booking
-              </Button>
-              {line("name")}
-            </div>
-          </form>,
-          // The booking it makes keeps the line the name's part shows.
-          bundles && (
-            <StartBundleForm
-              key="bundle"
-              projectId={projectId}
-              offer={bundles}
-              onStarted={(text) => report("name", { state: "ok", text })}
-            />
-          ),
-          add,
-        ]}
-      </div>
+              </h3>
+              <TextField
+                id="booking-make-name"
+                label="Booking name"
+                value={newName}
+                onChange={setNewName}
+                help="The client sees this name in their portal."
+                maxLength={BOOKING_LABEL_MAX}
+                required
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="submit"
+                  variant="main"
+                  size="sm"
+                  disabled={!newName.trim()}
+                  loading={busy === "create"}
+                  loadingLabel="Saving…"
+                >
+                  Turn into a booking
+                </Button>
+                {line("name")}
+              </div>
+            </form>,
+            // The booking it makes keeps the line the name's part shows.
+            bundles && (
+              <StartBundleForm
+                key="bundle"
+                projectId={projectId}
+                offer={bundles}
+                onStarted={(text) => report("name", { state: "ok", text })}
+              />
+            ),
+            <div key="rest">{[add]}</div>,
+          ]}
+        </div>
+      </Panel>
     );
   }
 
   const candidates = booking.candidates;
   return (
-    <div className="space-y-8">
-      {[
-        <form
-          key="name"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (label.trim()) void act("name", { action: "rename", bookingId: booking.id, label: label.trim() }, () => "Saved.");
-          }}
-          className="space-y-3"
-        >
-          <TextField
-            id="booking-name"
-            label="Booking name"
-            value={label}
-            onChange={setLabel}
-            help="The client sees this name in their portal."
-            maxLength={BOOKING_LABEL_MAX}
-            required
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              variant="main"
-              size="sm"
-              disabled={!label.trim()}
-              loading={busy === "name"}
-              loadingLabel="Saving…"
+    <Panel size="roomy">
+      <div
+        ref={root}
+        className="grid items-start gap-x-14 gap-y-8 *:min-w-0 lg:grid-cols-2 lg:grid-rows-[auto_auto_1fr]"
+      >
+        {[
+          <div key="top" className="grid items-start gap-x-14 gap-y-6 border-b border-border pb-7 *:min-w-0 lg:col-span-2 lg:grid-cols-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (label.trim()) void act("name", { action: "rename", bookingId: booking.id, label: label.trim() }, () => "Saved.");
+              }}
+              className="space-y-3"
             >
-              Save name
-            </Button>
-            {line("name")}
-          </div>
-        </form>,
+              <TextField
+                id="booking-name"
+                label="Booking name"
+                value={label}
+                onChange={setLabel}
+                help="The client sees this name in their portal."
+                maxLength={BOOKING_LABEL_MAX}
+                required
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="submit"
+                  variant="main"
+                  size="sm"
+                  disabled={!label.trim()}
+                  loading={busy === "name"}
+                  loadingLabel="Saving…"
+                >
+                  Save name
+                </Button>
+                {line("name")}
+              </div>
+            </form>
 
-        <NotesForm
-          key={`notes-${booking.id}`}
-          saved={booking.notes}
-          busy={busy === "notes"}
-          line={line("notes")}
-          save={(notes) => act("notes", { action: "notes", bookingId: booking.id, notes }, () => "Saved.")}
-        />,
+            <NotesForm
+              key={`notes-${booking.id}`}
+              saved={booking.notes}
+              busy={busy === "notes"}
+              line={line("notes")}
+              save={(notes) => act("notes", { action: "notes", bookingId: booking.id, notes }, () => "Saved.")}
+            />
+          </div>,
 
-        <section key="sessions" aria-labelledby="booking-sessions-heading" className="space-y-3">
-          <h3 id="booking-sessions-heading" className="font-serif text-lg">
-            Sessions
-          </h3>
-          <ul className="divide-y divide-border">
-            {booking.sessions.map((s) => (
-              <li key={s.id} className="py-3 text-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <Link
-                    href={`/admin/projects/${s.id}`}
-                    aria-current={s.id === projectId ? "page" : undefined}
-                    className={`font-medium ${linkClass}`}
-                  >
-                    {s.name}
-                  </Link>
-                  <Button variant="text" disabled={busy === "sessions"} onClick={() => takeOut(s)}>
-                    Take out<span className="sr-only"> {s.name}</span>
-                  </Button>
-                </div>
-                <div className="mt-1 text-muted">
-                  {[s.date || "Date to be set", s.status, s.includedIn ? `Included in ${s.includedIn}` : s.package]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-                {s.includedIn && s.includedGone && (
-                  <p className="mt-1 text-danger">
-                    No session in {booking.label} has {s.includedIn} now.
+          <section key="sessions" aria-labelledby="booking-sessions-heading">
+            <h3 id="booking-sessions-heading" className={heading}>
+              Sessions
+            </h3>
+            <ul className="mt-1.5 divide-y divide-border">
+              {booking.sessions.map((s) => (
+                <li key={s.id} className="py-3">
+                  <div className="flex items-center justify-between gap-5">
+                    <div className="min-w-0 wrap-anywhere">
+                      <Link
+                        href={`/admin/projects/${s.id}`}
+                        aria-current={s.id === projectId ? "page" : undefined}
+                        className={`font-medium ${textLink}`}
+                      >
+                        {s.name}
+                      </Link>
+                      <p className="text-sm text-muted">
+                        {[s.date || "Date to be set", s.status, s.includedIn ? `Included in ${s.includedIn}` : s.package]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </div>
+                    <Button variant="text" disabled={busy === "sessions"} onClick={() => takeOut(s)}>
+                      Take out<span className="sr-only"> {s.name}</span>
+                    </Button>
+                  </div>
+                  {s.includedIn && s.includedGone && (
+                    <p className="mt-1 text-[15px] text-danger">
+                      No session in {booking.label} has {s.includedIn} now.
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {line("sessions", "mt-1 block")}
+          </section>,
+
+          <div key={`money-${booking.id}`} className="lg:col-start-2 lg:row-span-2 lg:row-start-2">
+            <BookingMoney booking={{ id: booking.id, label: booking.label }} {...booking.paperwork} />
+          </div>,
+
+          <div key="rest" className="space-y-8 lg:col-start-1 lg:row-start-3">
+            {[
+              <section key="people" aria-labelledby="booking-people-heading" className="space-y-1 wrap-anywhere">
+                <h3 id="booking-people-heading" className={heading}>
+                  Who&rsquo;s on it
+                </h3>
+                <p>Client: {booking.people.client}</p>
+                {booking.people.partner && <p>Partner: {booking.people.partner}</p>}
+                {booking.people.cc.map((c) => (
+                  <p key={c.session}>
+                    Cc on {c.session}: {c.addresses.join(", ")}
                   </p>
-                )}
-              </li>
-            ))}
-          </ul>
-          {line("sessions", "block")}
-        </section>,
+                ))}
+              </section>,
 
-        <BookingMoney
-          key={`money-${booking.id}`}
-          booking={{ id: booking.id, label: booking.label }}
-          {...booking.paperwork}
-        />,
+              add,
 
-        <section key="people" aria-labelledby="booking-people-heading" className="space-y-2 text-sm">
-          <h3 id="booking-people-heading" className="font-serif text-lg">
-            Who&rsquo;s on it
-          </h3>
-          <p>Client: {booking.people.client}</p>
-          {booking.people.partner && <p>Partner: {booking.people.partner}</p>}
-          {booking.people.cc.map((c) => (
-            <p key={c.session}>
-              Cc on {c.session}: {c.addresses.join(", ")}
-            </p>
-          ))}
-        </section>,
-
-        add,
-
-        ...(candidates.length
-          ? [
-              <form
-                key="link"
-                aria-labelledby="booking-link-heading"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!picked.length) return;
-                  const body = { action: "link", bookingId: booking.id, projectIds: picked };
-                  if (await act("link", body, () => "Added.", false)) setPicked([]);
-                }}
-                className="space-y-3"
-              >
-                <h3 id="booking-link-heading" className="font-serif text-lg">
-                  Add projects
-                </h3>
-                <ul className="space-y-2 text-sm">
-                  {candidates.map((c) => (
-                    <li key={c.id}>
-                      <label className={`flex items-baseline gap-3 ${c.why ? "text-muted" : "cursor-pointer"}`}>
-                        <input
-                          type="checkbox"
-                          disabled={!!c.why}
-                          checked={picked.includes(c.id)}
-                          onChange={() =>
-                            setPicked((all) => (all.includes(c.id) ? all.filter((x) => x !== c.id) : [...all, c.id]))
-                          }
-                        />
-                        <span>
-                          {c.name}
-                          {c.why && <span className="text-xs"> · {c.why}</span>}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="submit"
-                    variant="main"
-                    size="sm"
-                    disabled={!picked.length}
-                    loading={busy === "link"}
-                    loadingLabel="Adding…"
+              ...(candidates.length
+                ? [
+                  <form
+                    key="link"
+                    aria-labelledby="booking-link-heading"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!picked.length) return;
+                      const body = { action: "link", bookingId: booking.id, projectIds: picked };
+                      if (await act("link", body, () => "Added.", false)) setPicked([]);
+                    }}
+                    className="space-y-4"
                   >
-                    Add to {booking.label}
-                  </Button>
-                  {line("link")}
-                </div>
-              </form>,
-            ]
-          : reports.link
-            ? // The last project went in, so the refreshed page has no form; the line stays.
-              [<div key="link-done">{line("link")}</div>]
-            : []),
+                    <h3 id="booking-link-heading" className={heading}>
+                      Add projects
+                    </h3>
+                    <ul className="space-y-2">
+                      {candidates.map((c) => (
+                        <li key={c.id}>
+                          <label className={`flex items-baseline gap-3 ${c.why ? "text-muted" : "cursor-pointer"}`}>
+                            <input
+                              type="checkbox"
+                              disabled={!!c.why}
+                              checked={picked.includes(c.id)}
+                              onChange={() =>
+                                setPicked((all) => (all.includes(c.id) ? all.filter((x) => x !== c.id) : [...all, c.id]))
+                              }
+                            />
+                            <span>
+                              {c.name}
+                              {c.why && <span className="text-sm"> · {c.why}</span>}
+                            </span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="submit"
+                        variant="main"
+                        size="sm"
+                        disabled={!picked.length}
+                        loading={busy === "link"}
+                        loadingLabel="Adding…"
+                      >
+                        Add to {booking.label}
+                      </Button>
+                      {line("link")}
+                    </div>
+                  </form>,
+                ]
+                : reports.link
+                  ? // The last project went in, so the refreshed page has no form; the line stays.
+                  [<div key="link-done">{line("link")}</div>]
+                  : []),
 
-        ...(booking.others.length
-          ? [
-              <form
-                key="merge"
-                aria-labelledby="booking-merge-heading"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void join();
-                }}
-                className="space-y-3"
-              >
-                <h3 id="booking-merge-heading" className="font-serif text-lg">
-                  Join another booking
-                </h3>
-                <SelectField
-                  id="booking-merge"
-                  label="Their other booking"
-                  value={other}
-                  onChange={setOther}
-                  placeholder="Select a booking"
-                  options={booking.others.map((b) => ({ value: b.id, label: b.label }))}
-                />
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="submit"
-                    variant="main"
-                    size="sm"
-                    disabled={!other}
-                    loading={busy === "merge"}
-                    loadingLabel="Joining…"
+              ...(booking.others.length
+                ? [
+                  <form
+                    key="merge"
+                    aria-labelledby="booking-merge-heading"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void join();
+                    }}
+                    className="space-y-4"
                   >
-                    Join it into {booking.label}
-                  </Button>
-                  {line("merge")}
-                </div>
-              </form>,
-            ]
-          : reports.merge
-            ? // The only other booking joined, so the refreshed page has no form; the line stays.
-              [<div key="merge-done">{line("merge")}</div>]
-            : []),
-      ]}
-    </div>
+                    <h3 id="booking-merge-heading" className={heading}>
+                      Join another booking
+                    </h3>
+                    <SelectField
+                      id="booking-merge"
+                      label="Their other booking"
+                      value={other}
+                      onChange={setOther}
+                      placeholder="Select a booking"
+                      options={booking.others.map((b) => ({ value: b.id, label: b.label }))}
+                    />
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="submit"
+                        variant="main"
+                        size="sm"
+                        disabled={!other}
+                        loading={busy === "merge"}
+                        loadingLabel="Joining…"
+                      >
+                        Join it into {booking.label}
+                      </Button>
+                      {line("merge")}
+                    </div>
+                  </form>,
+                ]
+                : reports.merge
+                  ? // The only other booking joined, so the refreshed page has no form; the line stays.
+                  [<div key="merge-done">{line("merge")}</div>]
+                  : []),
+            ]}
+          </div>,
+        ]}
+      </div>
+    </Panel>
   );
 }

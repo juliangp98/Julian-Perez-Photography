@@ -11,10 +11,10 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 //   second   the quiet choice beside a main one: words over a fine line
 //   text     a small act on a row (Edit, Remove, Cancel, Copy)
 //   delete   a press that removes something for good: a red outline
-//   choice   one of several to pick or switch (a filter, a toggle, a starter
-//            question), and an icon on its own: filled while it's on
-//   filter   one of a row of words a list is narrowed by: a bronze line under
-//            the one that's on, as under an open tab
+//   choice   one of several to pick or switch (a toggle, a starter question),
+//            and an icon on its own: filled while it's on
+//   filter   one of a row of words a list is narrowed by, a toggle or a link: a
+//            bronze line under the one that's on, as under an open tab
 //   dark     words on the dark ground of an open photo or film: its Close, and
 //            a link under a film
 //
@@ -65,6 +65,10 @@ const INLINE = `inline text-left ${SHARED}`;
 const ON =
   "aria-pressed:border-send aria-pressed:bg-send aria-pressed:text-background aria-[current=page]:border-send aria-[current=page]:bg-send aria-[current=page]:text-background data-[on=true]:border-send";
 
+// The same for a `filter`, a toggle or a link.
+const NARROWED =
+  "aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-foreground aria-[current=page]:border-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground";
+
 // With forced colors every line shows, a clear one too, so a `filter` that's off
 // has its in the page's own color.
 const LOOKS: Record<ButtonVariant, string> = {
@@ -75,8 +79,7 @@ const LOOKS: Record<ButtonVariant, string> = {
   text: "text-muted underline decoration-rule underline-offset-4 hover:text-foreground",
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
-  filter:
-    "border-b-2 border-transparent text-muted hover:text-foreground aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-foreground forced-colors:not-aria-pressed:border-[Canvas]",
+  filter: `border-b-2 border-transparent text-muted hover:text-foreground ${NARROWED} forced-colors:not-aria-pressed:not-aria-[current=page]:border-[Canvas]`,
   dark: "min-w-11 justify-center font-medium text-background hover:text-rule",
 };
 

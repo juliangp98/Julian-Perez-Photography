@@ -143,7 +143,7 @@ test("the setup list sits on the Links page, and the board points to it, in prod
     const setup = page.locator("#setup");
     await expect(setup).toBeVisible();
     // It comes first in the fold, ahead of the dashboards.
-    await expect(fold.locator("summary + div > :first-child")).toHaveAttribute("id", "setup");
+    await expect(fold.locator("summary + div > div > :first-child")).toHaveAttribute("id", "setup");
     await expect(setup).toContainText("Setup isn’t finished");
     await expect(setup).toContainText("NEXT_PUBLIC_SANITY_PROJECT_ID");
 

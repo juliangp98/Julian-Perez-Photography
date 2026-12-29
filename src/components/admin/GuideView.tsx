@@ -1,3 +1,4 @@
+import { Folds } from "@/components/ui/Fold";
 import Label from "@/components/ui/Label";
 import GuideSectionFold from "./GuideSectionFold";
 import type { DiscoveryGuide } from "@/lib/discovery-guides";
@@ -7,13 +8,13 @@ import type { DiscoveryGuide } from "@/lib/discovery-guides";
 // guides tab). The Call tab draws the same sections with GuideSectionFold.
 export default function GuideView({ guide }: { guide: DiscoveryGuide }) {
   return (
-    <div className="space-y-3">
+    <Folds>
       {guide.sections.map((section) => (
         <GuideSectionFold key={section.id} section={section}>
           {section.questions && section.questions.length > 0 && (
             <div>
               <Label>Ask</Label>
-              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm">
+              <ul className="mt-1 list-disc space-y-1 pl-5">
                 {section.questions.map((q) => (
                   <li key={q.id}>{q.ask}</li>
                 ))}
@@ -22,6 +23,6 @@ export default function GuideView({ guide }: { guide: DiscoveryGuide }) {
           )}
         </GuideSectionFold>
       ))}
-    </div>
+    </Folds>
   );
 }

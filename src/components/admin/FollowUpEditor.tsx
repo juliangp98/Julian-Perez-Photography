@@ -177,7 +177,7 @@ export default function FollowUpEditor({
       ) : (
         <p className="text-sm text-muted">None set.</p>
       )}
-      {followUp?.quiet && <p className="text-xs text-muted">{FOLLOW_UP_QUIET[followUp.quiet]}</p>}
+      {followUp?.quiet && <p className="text-sm text-muted">{FOLLOW_UP_QUIET[followUp.quiet]}</p>}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Button variant="text" onClick={open}>
           {followUp ? "Change" : "Set a follow-up"}

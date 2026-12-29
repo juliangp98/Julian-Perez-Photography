@@ -19,10 +19,10 @@ const BOX = `${SHAPE} bg-white`;
 const PLAIN_EDGE = "border-field focus:border-foreground focus:ring-foreground";
 const ERROR_EDGE = "border-danger focus:border-danger focus:ring-danger";
 
-// The size of words in a box that isn't at a field's full size. 16px wherever
-// there's no mouse, or little width: under that an iPhone zooms the page in as
-// the box takes the focus.
-export const smallBoxText = "text-base sm:pointer-fine:text-sm";
+// The size of words in the dense box below. 16px wherever there's no mouse, or
+// little width: under that an iPhone zooms the page in as the box takes the
+// focus.
+const smallBoxText = "text-base sm:pointer-fine:text-sm";
 
 // Its size is said here, since a box takes its words' size from the text around
 // it.

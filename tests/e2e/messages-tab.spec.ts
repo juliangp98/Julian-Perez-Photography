@@ -258,7 +258,7 @@ async function pressReply(page: Page, row: Locator) {
 
 // ── The summary ──
 
-// The rail's cards, each the grid cell that holds its heading.
+// The two parts beside the thread, each the grid cell that holds its heading.
 const summaryCard = (page: Page) =>
   page.locator("div.min-w-0").filter({ has: page.getByRole("heading", { name: "Thread summary", exact: true }) });
 const filingCard = (page: Page) =>
@@ -1156,9 +1156,12 @@ test.describe("with the test store", () => {
         await expect(filters(page).getByRole("link", { name: show.link, exact: true })).toHaveAttribute("aria-current", "page");
         await expect.poll(() => drawn(page, tags), show.key || "all").toEqual(show.rows);
       }
-      // The one showing is filled, and the others aren't.
-      await expectLook(filters(page).getByRole("link", { name: "Needs attention (2)", exact: true }), "filled");
-      await expectLook(filters(page).getByRole("link", { name: "All", exact: true }), "faint");
+      // They're plain words, and the one showing has a line under it.
+      for (const [name, lined] of [["Needs attention (2)", true], ["All", false]] as const) {
+        const filter = filters(page).getByRole("link", { name, exact: true });
+        await expectLook(filter, "words");
+        await expect.poll(() => filter.evaluate((el) => getComputedStyle(el).borderBottomColor !== "rgba(0, 0, 0, 0)"), name).toBe(lined);
+      }
       // Each link keeps the tab and sets the filter; All drops it.
       await expect(filters(page).getByRole("link", { name: "From the client (2)", exact: true })).toHaveAttribute(
         "href",

@@ -3,6 +3,7 @@ import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
 import { ADMIN, ALERTS, INBOUND_DOMAIN, JULIAN, OWNER, headersOf, sentTo, toOf } from "./support/inbound";
 import { newBooking } from "./support/bookings";
+import { partOf } from "./support/hub";
 import {
   newProject,
   patchProject,
@@ -705,7 +706,7 @@ test.describe("the people route: the partner's invite", () => {
 
 // The Details tab's "Who gets the emails" card.
 const details = (id: string) => `/admin/projects/${id}?tab=details`;
-const peopleCard = (page: Page) => page.getByRole("heading", { name: "Who gets the emails" }).locator("..");
+const peopleCard = (page: Page) => partOf(page, "Who gets the emails");
 const partnerField = (card: Locator) => card.getByRole("textbox", { name: "Partner", exact: true });
 const ccField = (card: Locator) => card.getByRole("textbox", { name: "Cc list", exact: true });
 
