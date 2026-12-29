@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import { holdFiles, refuseFiles, scriptsHolding } from "./support/viewer";
 import { calendarButton, dateBox, dayIn, openCalendar } from "../support/calendar";
+import { reportsOf } from "../support/page-reports";
 import { expectFitsScreen } from "../support/page-width";
 import { satisfyVisible } from "../support/questionnaire";
 
@@ -36,23 +37,6 @@ async function openSecondSection(page: Page) {
   await expect(page.getByText("Your answers autosave in this browser.")).toBeVisible();
   await page.getByRole("button", { name: "Next →" }).click();
   await expect(dateBox(page, SESSION)).toBeVisible();
-}
-
-// What the page has given Sentry from here on. Sentry is off in a run, so its
-// client is there and sends nothing.
-async function reportsOf(page: Page): Promise<() => Promise<unknown[]>> {
-  type Client = { captureException: (err: unknown, hint: { captureContext?: unknown }) => string };
-  type Sentry = Record<string, { defaultCurrentScope: { getClient(): Client } }> & { version: string };
-  await page.evaluate(() => {
-    const seen: unknown[] = [];
-    const { __SENTRY__: sentry } = window as unknown as { __SENTRY__: Sentry };
-    sentry[sentry.version].defaultCurrentScope.getClient().captureException = (_err, { captureContext }) => {
-      seen.push(captureContext);
-      return "";
-    };
-    Object.assign(window, { seen });
-  });
-  return () => page.evaluate(() => (window as unknown as { seen: unknown[] }).seen);
 }
 
 test("the calendar comes with no page, and pointing at a date box or reaching it by key brings it", async ({ page }) => {

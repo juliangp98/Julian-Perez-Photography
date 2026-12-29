@@ -105,8 +105,8 @@ export default function AdminProjectLinks({
   const [dueAt, setDueAt] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "add" | "upload" | an entry id
   // Why the last change didn't work, and where: "add" for the form, or an
-  // entry id.
-  const [error, setError] = useState<{ at: string; text: string } | null>(null);
+  // entry id. `file` marks an upload that failed.
+  const [error, setError] = useState<{ at: string; text: string; file?: boolean } | null>(null);
   // What the last change did, and whether it was one of the form's: an entry
   // that's changed or gone says so under the list.
   const [done, setDone] = useState<{ text: string; adding: boolean } | null>(null);
@@ -363,6 +363,7 @@ export default function AdminProjectLinks({
                     projectId={projectId}
                     variant="text"
                     disabled={busy !== null}
+                    failed={!!error?.file}
                     ready={() => !dueHalfTyped()}
                     onStart={() => {
                       setBusy("upload");
@@ -373,7 +374,7 @@ export default function AdminProjectLinks({
                     }}
                     onError={(words) => {
                       setBusy(null);
-                      setError({ at: "add", text: words });
+                      setError({ at: "add", text: words, file: true });
                     }}
                   >
                     Upload a file instead

@@ -2,9 +2,11 @@ import { BlobAccessError, BlobContentTypeNotAllowedError } from "@vercel/blob";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, FAKE_PROVIDERS_URL, hasTestStore } from "./support/fixtures";
 import { BLOB_STORE_HOST, BLOB_TOKEN, getPayloadFromClientToken } from "./support/blob";
+import { reportsOf } from "./support/page-reports";
 import { shareRow } from "./support/portal";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
+import { refuseFiles } from "./public/support/viewer";
 import { ADMIN_SESSION_COOKIE, SESSION_COOKIE } from "../../src/lib/auth";
 import {
   PROJECT_FILE_PREFIXES,
@@ -590,6 +592,67 @@ test("upload: the admin says the same when the session has ended, and names a pr
   expect((await fakes.blobs()).map((b) => b.pathname)).toEqual([
     expect.stringMatching(new RegExp(`^portal/${p.id}/floor-plan-[A-Za-z0-9]{30}\\.pdf$`)),
   ]);
+});
+
+test("upload: a file that didn't go up is kept, and Try again beside the line sends it, in the portal and on the Links tab", async ({
+  adminRequest,
+  // Signed in both ways: the two fixtures share one page.
+  adminPage: page,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  test.slow();
+  const p = await newProject(adminRequest, "Upload again");
+  await portalPage(p.email);
+  const uploads = await answerBlobUploads(page);
+  const file = { name: "floor-plan.pdf", type: "application/pdf" };
+
+  for (const { path, box, name, done, choose } of [
+    {
+      path: `/portal/projects/${p.id}`,
+      box: shareRow(page),
+      name: "Upload a document",
+      done: "Uploaded!",
+      choose: async (box: Locator) => void (await box.getByLabel("What is it?").selectOption("timeline")),
+    },
+    { path: `/admin/projects/${p.id}?tab=links`, box: page.locator("#links"), name: "Upload a file instead", done: "Uploaded.", choose: async () => {} },
+  ]) {
+    uploads.length = 0;
+    await page.goto(path);
+    await page.route(`**${UPLOAD_ROUTE}`, (route) => route.fulfill({ status: 500, json: {} }));
+    await choose(box);
+    const again = box.getByRole("button", { name: "Try again", exact: true });
+    await expect(again).toHaveCount(0);
+    await pickRefused(box, file, NOT_UPLOADED);
+    // It fails once more, and is offered once more, to a keyboard too.
+    await again.press("Enter");
+    await expect(again).toBeFocused();
+    await expect(box.getByRole("alert")).toHaveText(NOT_UPLOADED);
+    // One refused for what it is can't be sent again.
+    await pickRefused(box, { name: "timeline.docx", type: WORD_FILE }, WRONG_TYPE);
+    await expect(again).toHaveCount(0);
+
+    // The files of the uploader itself can't be had, which Sentry hears of. It
+    // comes with the first upload, so the page is opened afresh.
+    await page.unroute(`**${UPLOAD_ROUTE}`);
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await choose(box);
+    const reports = await reportsOf(page);
+    const allow = await refuseFiles(page);
+    await pick(box.locator('input[type="file"]'), file);
+    await expect(box.getByRole("alert")).toHaveText(NOT_UPLOADED);
+    expect(await reports()).toEqual([{ level: "warning", tags: { boundary: "uploader" } }]);
+    await allow();
+    await again.click();
+    await expect(box.getByRole("status").filter({ hasText: done })).toBeVisible();
+    await expect(again).toHaveCount(0);
+    await expect(box.getByRole("button", { name, exact: true })).toBeFocused();
+    expect(uploads.map((u) => u.pathname), path).toEqual([`portal/${p.id}/floor-plan.pdf`]);
+    expect(await reports()).toHaveLength(1);
+  }
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string; type: string }[] };
+  expect(documents.map((d) => d.label)).toEqual(["floor-plan.pdf", "floor-plan.pdf"]);
 });
 
 test("upload: a file that's stored but couldn't be linked says why beside its button, and keeps the kind chosen and the name typed", async ({
