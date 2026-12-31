@@ -465,7 +465,7 @@ check-in carries nothing about a client.
 ### Pre-launch checklist
 
 - Verify the sending domain in Resend and run `npm run email:check`
-- Restrict the Google Places API key to Places API (New) + the Vercel server IP range
+- Restrict the Google Places API key to Places API (New), with no application restriction (see `SECURITY.md`)
 - Confirm pricing, booking status, and contact info are current — either in Studio or in the hard-coded `src/lib/*-data.ts` defaults (re-seed if you edited the latter)
 - Optionally upload a **Share photo** in Studio's Site Settings: the picture a shared link shows for the home page and any page without a photo of its own. Without one it's the home hero photo, then the Weddings cover
 - Run the photo importer for every slug with real galleries

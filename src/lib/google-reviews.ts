@@ -30,9 +30,18 @@ export type GoogleReviewsPayload = {
   businessName: string | null;
 };
 
-// The status, when Google answered, and never the key, which travels in a
-// header.
-async function reportFailure(failure: { extra?: { status: number }; cause?: unknown }) {
+// Why Google refused, in its own code for it: API_KEY_HTTP_REFERRER_BLOCKED,
+// SERVICE_DISABLED and the like. Its message is left out, since that can repeat
+// what was sent.
+async function refusal(res: Response): Promise<string | undefined> {
+  const body = (await res.json().catch(() => null)) as PlacesApiError | null;
+  const code = body?.error?.details?.find((d) => d.reason)?.reason ?? body?.error?.status;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,62}$/.test(code) ? code : undefined;
+}
+
+// The status and Google's reason, when it answered, and never the key, which
+// travels in a header.
+async function reportFailure(failure: { extra?: { status: number; reason?: string }; cause?: unknown }) {
   await reportDaily("Google's reviews couldn't be read", { tags: { route: "google-reviews", stage: "fetch" }, ...failure });
 }
 
@@ -63,6 +72,10 @@ type PlacesApiResponse = {
   reviews?: PlacesApiReview[];
 };
 
+type PlacesApiError = {
+  error?: { status?: string; details?: { reason?: string }[] };
+};
+
 export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
   const key = process.env.GOOGLE_PLACES_API_KEY;
   const placeId = process.env.GOOGLE_PLACE_ID;
@@ -81,7 +94,8 @@ export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
       },
     );
     if (!res.ok) {
-      await reportFailure({ extra: { status: res.status } });
+      const reason = await refusal(res);
+      await reportFailure({ extra: { status: res.status, ...(reason && { reason }) } });
       return EMPTY;
     }
     const data = (await res.json()) as PlacesApiResponse;

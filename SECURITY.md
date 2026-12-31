@@ -1110,8 +1110,11 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] Google Cloud Console → **APIs & Services** → **Credentials** →
       the Places API key.
 - [ ] **API restrictions** — restrict to "Places API (New)" only.
-- [ ] **Application restrictions** — HTTP referrers:
-      `https://julianperezphotography.com/*`, `http://localhost:3000/*`.
+- [ ] **Application restrictions** — None. The key is used by the site's
+      server alone, whose calls name no page, so a key held to websites (HTTP
+      referrers) is refused with a 403, and the server has no fixed address to
+      hold it to. The API restriction above and the quota cap below are what
+      limit it. It is never sent to a browser.
 - [ ] **Billing → daily quota cap** — Places is paid per request. 1000/day
       is ample for this site and forms a hard ceiling if the key ever leaks.
 

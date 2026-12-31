@@ -121,9 +121,13 @@ test("a call Google refuses, or never answers, shows the typed-in list and is re
   const refused = await drawn({ google: { status: 403, body: { error: { message: "a-secret-key is blocked" } } }, times: 3 });
   expect(refused.asked, "every page asks again").toBe(3);
   expect(refused.reports).toEqual([{ ...report, cause: "", extra: { status: 403 } }]);
+  // Google's own code for why, and none of its words.
+  const details = [{ reason: "API_KEY_HTTP_REFERRER_BLOCKED", metadata: { consumer: "projects/1" } }];
+  const blocked = await drawn({ google: { status: 403, body: { error: { status: "PERMISSION_DENIED", message: "a-secret-key is blocked", details } } } });
+  expect(blocked.reports).toEqual([{ ...report, cause: "", extra: { status: 403, reason: "API_KEY_HTTP_REFERRER_BLOCKED" } }]);
   const silent = await drawn({ google: {}, times: 2 });
   expect(silent.reports).toEqual([{ ...report, cause: "TypeError: fetch failed" }]);
-  for (const { html, reports } of [refused, silent]) {
+  for (const { html, reports } of [refused, blocked, silent]) {
     expect(words(html)).toContain("All reviews on Google →");
     expect(JSON.stringify(reports)).not.toContain("a-secret-key");
   }
