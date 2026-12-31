@@ -23,9 +23,12 @@ export default function HomePhoto({ photo }: { photo: SiteImage }) {
   // failure, so it's asked again while that file is on its way. It waits a
   // moment first: a browser that blocks the photo can refuse at once every time.
   // Not `onError`: given one, next/image sets the photo's address again as the
-  // page wakes, which starts a slow phone's download over.
+  // page wakes, which starts a slow phone's download over. A browser with no
+  // `decode` (some robots' have none) keeps the photo as it comes: calling it
+  // there would put the error page in Home's place.
   useEffect(() => {
     const el = image.current!;
+    if (typeof el.decode !== "function") return;
     let left = false;
     let again: number | undefined;
     const watch = () =>

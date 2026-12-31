@@ -388,6 +388,15 @@ test("a photo that fails after the window changed which file it wants leaves the
   await expectBar(page, "plain");
 });
 
+test("a browser that can't say when a photo is ready still gets Home, with its photo", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+  });
+  await page.goto("/");
+  await expect.poll(() => hasCome(page)).toBe(true);
+  await expect(headline(page)).toBeVisible();
+});
+
 test("on paper the photo starts under the menu, and the headline under the photo", async ({ page }) => {
   await openHome(page);
   await page.emulateMedia({ media: "print" });
