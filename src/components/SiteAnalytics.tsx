@@ -141,7 +141,9 @@ export default function SiteAnalytics({ ga4Id }: { ga4Id?: string }) {
       window.gtag = function gtag() { dl.push(arguments); };
       window.gtag("js", new Date());
       window.gtag("set", { page_location: pageLocation, page_referrer: ref });
-      window.gtag("config", ga4Id, { send_page_view: false });
+      // Google signals ties a visit to the visitor's Google account for ads,
+      // with a call to doubleclick.net and to their country's google domain.
+      window.gtag("config", ga4Id, { send_page_view: false, allow_google_signals: false });
     }
 
     window[gaSwitch(ga4Id)] = false;

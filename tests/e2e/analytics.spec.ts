@@ -111,7 +111,7 @@ test.describe("GA4", () => {
     expect(queue[set]).toEqual(["set", { page_location: `${origin}/`, page_referrer: "" }]);
     expect(set).toBeLessThan(config);
     // The address is never given in config, where it would outrank every later set.
-    expect(queue[config]).toEqual(["config", GA4_ID, { send_page_view: false }]);
+    expect(queue[config]).toEqual(["config", GA4_ID, { send_page_view: false, allow_google_signals: false }]);
     await expect.poll(() => pageViews(page)).toEqual([
       { page_location: `${origin}/`, page_referrer: "", page_title: expect.any(String) },
     ]);
@@ -576,6 +576,6 @@ test("the report-only CSP sends its reports to the site's own route", async ({ r
   expect(named("report-to")).toEqual([]);
   // connect-src keeps Sentry's hosts, as the browser's errors still reach Sentry.
   expect(named("connect-src")).toEqual([
-    "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
+    "connect-src 'self' https://*.sanity.io https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.google.com https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
   ]);
 });

@@ -76,6 +76,13 @@ const SECURITY_HEADERS = [
 // Vercel's Blob API at `vercel.com/api/blob/`, which is all
 // `connect-src` allows of Blob.
 //
+// GA4 sends a visit's hits to a host for the visitor's region
+// (`region1.analytics.google.com`), and its script reports on itself
+// with a picture from googletagmanager.com. Google's advertising hosts
+// are left out: Google signals is off in SiteAnalytics, so nothing
+// should call them, and with it on, each country's own google domain
+// would need a place in `img-src`.
+//
 // Violation reports go to the site's own /api/csp-report route, which
 // cuts their addresses to the origin and path and drops the script sample
 // (scrubCspReport in sentry.shared.ts), then forwards them to the Sentry
@@ -85,9 +92,9 @@ const CSP_REPORT_ONLY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.vercel-insights.com https://va.vercel-scripts.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://cdn.sanity.io https://lh3.googleusercontent.com https://*.googleusercontent.com https://i.ytimg.com",
+  "img-src 'self' data: blob: https://cdn.sanity.io https://lh3.googleusercontent.com https://*.googleusercontent.com https://i.ytimg.com https://www.googletagmanager.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
+  "connect-src 'self' https://*.sanity.io https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.google.com https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
   // `media-src` governs <audio>/<video> sources. Wedding films are
   // public content and play straight from a public Blob store's address,
   // unlike the private store's files; without this directive,
